@@ -35,7 +35,7 @@ export default function ContributionWorkbench() {
   const data = preview.data;
   const series = useMemo(() => data?.plan.points ?? [], [data]);
   const currency = data?.asset.quoteCurrency ?? form.investmentCurrency;
-  const candleMarkers = useMemo(() => data?.plan.batches.map(batch => ({ date: batch.executionDate, label: batch.source === "initial" ? "首筆投入" : batch.source === "dca" ? "定期投入" : "事件投入", kind: "contribution" as const })) ?? [], [data]);
+  const candleMarkers = useMemo(() => data?.plan.batches.map(batch => ({ id: `contribution-${batch.executionDate}-${batch.source}`, date: batch.executionDate, executionDate: batch.executionDate, signalDate: batch.signalDate, label: batch.source === "initial" ? "首筆投入" : batch.source === "dca" ? "定期投入" : "事件投入", kind: "contribution" as const, amount: batch.plannedAmount, detail: `${batch.triggerLabel}；此為新增本金，不等同投資報酬。` })) ?? [], [data]);
   const submit = (event: React.FormEvent) => { event.preventDefault(); setSubmitted({ ...form, ticker: form.ticker.trim().toUpperCase() }); };
 
   return <main className="app-shell strategy-shell">
