@@ -8,7 +8,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { AlertCircle, ArrowDownRight, ArrowUpRight, BarChart3, Download, Pause, Play, RefreshCcw, ShieldCheck, Sparkles } from "lucide-react";
+import { AlertCircle, ArrowDownRight, ArrowUpRight, BarChart3, CalendarClock, ClipboardCheck, Download, Pause, Play, RefreshCcw, ShieldCheck, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { trpc } from "@/lib/trpc";
 import { Link } from "wouter";
@@ -119,12 +119,26 @@ function DemoTimeline() {
   </div>;
 }
 
+function CandlestickChart({ points }: { points: Array<{ date: string; open?: number; high?: number; low?: number; close: number }> }) {
+  const candles = points.filter(point => [point.open, point.high, point.low, point.close].every(value => typeof value === "number" && Number.isFinite(value)));
+  if (candles.length < 2) return <div className="kline-unavailable">此資料來源未回傳完整 OHLC，系統不會以收盤價猜補 K 棒。</div>;
+  const sample = candles.slice(Math.max(0, candles.length - 160));
+  const minimum = Math.min(...sample.map(point => point.low!));
+  const maximum = Math.max(...sample.map(point => point.high!));
+  const width = 760;
+  const height = 250;
+  const xStep = width / sample.length;
+  const y = (value: number) => 16 + ((maximum - value) / Math.max(0.000001, maximum - minimum)) * (height - 32);
+  return <div className="kline-frame" role="img" aria-label="日線 K 棒圖，綠色為上漲、紅色為下跌"><svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none"><path className="kline-grid" d={`M0,${height * .25}H${width} M0,${height * .5}H${width} M0,${height * .75}H${width}`} />{sample.map((point, index) => { const up = point.close >= point.open!; const x = index * xStep + xStep / 2; const bodyTop = y(Math.max(point.open!, point.close)); const bodyBottom = y(Math.min(point.open!, point.close)); return <g key={point.date}><line x1={x} x2={x} y1={y(point.high!)} y2={y(point.low!)} className={up ? "candle-up" : "candle-down"} /><rect x={x - Math.max(1.1, xStep * .3)} y={bodyTop} width={Math.max(2.2, xStep * .6)} height={Math.max(1.3, bodyBottom - bodyTop)} className={up ? "candle-up" : "candle-down"} /></g>; })}</svg><div className="kline-caption"><span>{sample[0].date}</span><strong>日線 OHLC · 最近 {sample.length} 根</strong><span>{sample.at(-1)?.date}</span></div></div>;
+}
+
 export default function Home() {
   const [form, setForm] = useState<FormState>(initialForm);
   const [submittedForm, setSubmittedForm] = useState<FormState | null>(null);
   const [playhead, setPlayhead] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [chartMode, setChartMode] = useState<"value" | "candles">("value");
   const preview = trpc.simulation.preview.useQuery(submittedForm ?? initialForm, { enabled: submittedForm !== null, retry: false, staleTime: 0 });
   const data = preview.data;
 
@@ -197,7 +211,8 @@ export default function Home() {
           <form onSubmit={submit} className="scenario-form">
             <label>
               <span>股票代號</span>
-              <input value={form.ticker} onChange={event => setForm({ ...form, ticker: event.target.value })} placeholder="例如 AAPL、GOOGL、0700.HK" required />
+              <input value={form.ticker} onChange={event => setForm({ ...form, ticker: event.target.value })} placeholder="例如 AAPL、2330.TW、BTC-USD" required />
+              <small>美股／ETF：AAPL；臺股上市／上櫃：2330.TW／6488.TWO；加密：BTC-USD。期貨需先具備合約乘數、保證金與展期規格。</small>
             </label>
             <div className="form-grid">
               <label>
@@ -241,14 +256,14 @@ export default function Home() {
 
         <section className="results-panel" aria-live="polite">
           {!data && !preview.isFetching && !preview.error && (
-            <div className="empty-state"><div className="empty-orbit" /><p className="section-kicker">02 / 路徑</p><h2>設定條件後，<br />讓時間自己展開。</h2><p>下方先以不含市場數據的動畫示意說明互動效果；提交情境後，才會用可驗證的歷史日線重播路徑。</p><DemoTimeline /><Link href="/strategy" className="strategy-link"><BarChart3 size={16} />需要選股、策略與回測？前往策略工作台</Link></div>
+            <div className="empty-state"><div className="empty-orbit" /><p className="section-kicker">02 / 路徑</p><h2>設定條件後，<br />讓時間自己展開。</h2><p>下方先以不含市場數據的動畫示意說明互動效果；提交情境後，才會用可驗證的歷史日線重播路徑。</p><DemoTimeline /><div className="research-links"><Link href="/strategy" className="strategy-link"><BarChart3 size={16} />選股、趨勢與策略回測</Link><Link href="/contributions" className="strategy-link"><CalendarClock size={16} />一次性、定期與事件投入</Link><Link href="/advisor" className="strategy-link"><ClipboardCheck size={16} />資金條件、止損與出場規則</Link></div></div>
           )}
           {preview.isFetching && <div className="loading-state"><RefreshCcw className="spin" size={24} /><p>正在取得可驗證的歷史資料與公司行動…</p></div>}
           {preview.error && <div className="error-state"><AlertCircle size={23} /><div><strong>這個情境目前無法可信重現</strong><p>{preview.error.message}</p></div></div>}
           {data && activePoint && (
             <>
               <div className="result-heading">
-                <div><p className="section-kicker">02 / 路徑</p><h2>{data.asset.name}</h2><p>{data.asset.ticker} · {data.asset.exchangeName} · {data.returnBasisLabel}</p></div>
+                <div><p className="section-kicker">02 / 路徑</p><h2>{data.asset.name}</h2><p>{data.asset.ticker} · {data.asset.exchangeName} · {data.asset.marketType ?? "unknown"} · {data.returnBasisLabel}</p></div>
                 <span className="counterfactual-badge">歷史反事實模擬</span>
               </div>
               <div className="kpi-grid">
@@ -258,9 +273,9 @@ export default function Home() {
                 <div><span>年化報酬</span><strong>{formatPercent(data.simulation.metrics.annualizedReturn)}</strong><small>{data.simulation.metrics.durationDays.toLocaleString()} 日持有期</small></div>
               </div>
               <div className="chart-card">
-                <div className="chart-header"><div><span>資產價值時間軸</span><small>{data.simulation.resolvedPurchaseDate} → {data.dataQuality.dataAsOf}</small></div><span>{form.returnBasis === "price" ? "Price return" : "Total return proxy"}</span></div>
+                <div className="chart-header"><div><span>{chartMode === "value" ? "資產價值時間軸" : "日線 K 棒與歷史價格"}</span><small>{data.simulation.resolvedPurchaseDate} → {data.dataQuality.dataAsOf}</small></div><div className="chart-mode-toggle"><button type="button" className={chartMode === "value" ? "active" : ""} onClick={() => setChartMode("value")}>淨值</button><button type="button" className={chartMode === "candles" ? "active" : ""} onClick={() => setChartMode("candles")}>K 棒</button></div></div>
                 <div className="chart-frame">
-                  <ResponsiveContainer width="100%" height="100%">
+                  {chartMode === "candles" ? <CandlestickChart points={visiblePoints} /> : <ResponsiveContainer width="100%" height="100%">
                     <AreaChart data={visiblePoints} margin={{ top: 18, right: 12, left: 2, bottom: 0 }}>
                       <defs><linearGradient id="asset-area" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#247A5A" stopOpacity={0.38} /><stop offset="100%" stopColor="#247A5A" stopOpacity={0.02} /></linearGradient></defs>
                       <CartesianGrid vertical={false} stroke="#E4DDD3" strokeDasharray="4 5" />
@@ -269,7 +284,7 @@ export default function Home() {
                       <Tooltip formatter={(value: number) => [formatCurrency(value, currency), "資產價值"]} labelFormatter={value => dateLabel(String(value))} contentStyle={{ borderRadius: 12, border: "1px solid #DDD4C8", boxShadow: "0 12px 28px rgba(42, 35, 26, 0.12)" }} />
                       <Area type="monotone" dataKey="value" stroke="#177A5E" strokeWidth={2.6} fill="url(#asset-area)" isAnimationActive={false} />
                     </AreaChart>
-                  </ResponsiveContainer>
+                  </ResponsiveContainer>}
                 </div>
                 <div className="playback-controls">
                   <button type="button" className="play-button" onClick={() => setIsPlaying(current => !current)} disabled={reducedMotion}>{isPlaying ? <Pause size={15} /> : <Play size={15} />}<span>{isPlaying ? "暫停" : "播放"}</span></button>

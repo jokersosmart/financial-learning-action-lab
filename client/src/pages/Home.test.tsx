@@ -69,6 +69,14 @@ const previewData = {
   },
 };
 
+const ohlcPreviewData = {
+  ...previewData,
+  simulation: {
+    ...previewData.simulation,
+    points: previewData.simulation.points.map((point, index) => ({ ...point, open: 10 + index, high: 12 + index, low: 9 + index })),
+  },
+};
+
 function setMotionPreference(matches: boolean) {
   Object.defineProperty(window, "matchMedia", {
     writable: true,
@@ -118,7 +126,18 @@ describe("Historical Investment Visualizer Home", () => {
 
     expect(screen.getByText("非市場資料／非績效")).toBeInTheDocument();
     expect(screen.getByText("ANIMATION PREVIEW")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /需要選股、策略與回測/ })).toHaveAttribute("href", "/strategy");
+    expect(screen.getByRole("link", { name: /選股、趨勢與策略回測/ })).toHaveAttribute("href", "/strategy");
+    expect(screen.getByRole("link", { name: /一次性、定期與事件投入/ })).toHaveAttribute("href", "/contributions");
+    expect(screen.getByRole("link", { name: /資金條件、止損與出場規則/ })).toHaveAttribute("href", "/advisor");
+  });
+
+  it("switches from net value to validated OHLC candlesticks when the source provides a complete candle", async () => {
+    useQueryMock.mockImplementation(() => ({ data: ohlcPreviewData, isFetching: false, error: null }));
+    render(<Home />);
+    fireEvent.click(screen.getByLabelText("降低動態效果"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "播放" })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "K 棒" }));
+    expect(screen.getByRole("img", { name: /日線 K 棒圖/ })).toBeInTheDocument();
   });
 
   it("allows pausing playback and updates the current KPI when the timeline slider changes", async () => {

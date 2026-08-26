@@ -6,6 +6,8 @@ import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import Home from "./pages/Home";
 import StrategyWorkbench from "./pages/StrategyWorkbench";
+import ContributionWorkbench from "./pages/ContributionWorkbench";
+import AdvisorWorkbench from "./pages/AdvisorWorkbench";
 
 function Router() {
   // make sure to consider if you need authentication for certain routes
@@ -13,6 +15,8 @@ function Router() {
     <Switch>
       <Route path={"/"} component={Home} />
       <Route path={"/strategy"} component={StrategyWorkbench} />
+      <Route path={"/contributions"} component={ContributionWorkbench} />
+      <Route path={"/advisor"} component={AdvisorWorkbench} />
       <Route path={"/404"} component={NotFound} />
       {/* Final fallback route */}
       <Route component={NotFound} />

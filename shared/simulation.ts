@@ -13,6 +13,10 @@ export type MarketPoint = {
   date: string;
   close: number;
   adjustedClose?: number;
+  open?: number;
+  high?: number;
+  low?: number;
+  volume?: number;
 };
 
 export type SimulationInput = {
@@ -33,6 +37,10 @@ export type SimulationPoint = {
   drawdownPct: number;
   close: number;
   adjustedClose?: number;
+  open?: number;
+  high?: number;
+  low?: number;
+  volume?: number;
   isHighWaterMark: boolean;
 };
 
@@ -119,6 +127,10 @@ export function calculateSimulation(
       drawdownPct,
       close: point.close,
       adjustedClose: point.adjustedClose,
+      open: point.open,
+      high: point.high,
+      low: point.low,
+      volume: point.volume,
       isHighWaterMark: point.date === highWaterDate,
     };
   });

@@ -1,0 +1,38 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+
+const { useQueryMock } = vi.hoisted(() => ({ useQueryMock: vi.fn() }));
+vi.mock("@/lib/trpc", () => ({ trpc: { contribution: { preview: { useQuery: useQueryMock } } } }));
+import ContributionWorkbench from "./ContributionWorkbench";
+
+const result = {
+  asset: { ticker: "AAPL", name: "Apple Inc.", quoteCurrency: "USD" }, returnBasisLabel: "價格報酬（不含股利再投資）",
+  plan: { resolvedStartDate: "2020-01-02", dataAsOf: "2020-02-02", points: [{ date: "2020-01-02", value: 1000, contributedCapital: 1000 }, { date: "2020-02-02", value: 1700, contributedCapital: 1500 }], batches: [{ executionDate: "2020-01-02", source: "initial", profitLossPct: .2, triggerLabel: "首筆投入", plannedAmount: 1000, signalDate: null }], skippedSchedules: [], metrics: { endingValue: 1700, profitLoss: 200, profitLossPct: .13, totalContributions: 1500, executedContributionCount: 2, profitableBatchCount: 1, losingBatchCount: 1, profitableBatchRatio: .5, moneyWeightedAnnualReturn: .1, maxDrawdown: -.1 } },
+  comparison: { continuousContributionEndingValue: 1700, noAdditionalContributionEndingValue: 1200, additionalCapital: 500 }, dataQuality: { sourceName: "test", alignmentRule: "next day", calculatorVersion: "v1" }, disclosures: { historicalContributionPlan: true, comparison: "test" },
+};
+
+describe("ContributionWorkbench", () => {
+  beforeEach(() => {
+    class ResizeObserverMock { observe() {} unobserve() {} disconnect() {} }
+    vi.stubGlobal("ResizeObserver", ResizeObserverMock);
+  });
+  afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
+  it("shows the three distinct contribution modes before a run", () => {
+    useQueryMock.mockReturnValue({ data: undefined, isFetching: false, error: null });
+    render(<ContributionWorkbench />);
+    expect(screen.getByRole("option", { name: "一次性投入" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "定期定額" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "特定事件投入" })).toBeInTheDocument();
+    expect(screen.getByText("投資結果，先拆回現金流。 ".trim())).toBeInTheDocument();
+  });
+  it("displays continuous and no-additional-contribution values separately", () => {
+    useQueryMock.mockReturnValue({ data: result, isFetching: false, error: null });
+    render(<ContributionWorkbench />);
+    expect(screen.getByText("持續投入期末價值")).toBeInTheDocument();
+    expect(screen.getByText(/只首筆投入：US\$1,200/)).toBeInTheDocument();
+    expect(screen.getByText("資產價值與累積投入")).toBeInTheDocument();
+  });
+});

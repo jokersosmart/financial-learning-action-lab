@@ -101,8 +101,29 @@
 
 仍不應把這個 MVP 當作可交易系統。它尚未重建歷史下市／併購名單、指數成分更換、點差與流動性、稅務、跨幣別匯率或樣本外驗證；因此下一輪最有價值的工作不是增加更多技術指標，而是建立 point-in-time 股票池、訓練／驗證切分與不可變回測快照。這符合「先定義可推翻的規則、再比較結果、最後才決定是否擴大」的驗證順序。
 
+## 9. 投入計畫、策略師與多資產 K 棒擴充結果
+
+產品目前新增兩個獨立研究工作台。**投入計畫工作台**把一次性、月／季定期定額及事件觸發投入拆成明確現金流，將排程日對齊下一個有效交易日；事件判斷只使用 `t-1` 以前資料，並在 `t` 日執行。結果同時顯示累積本金、資產價值、金額與比例損益、批次賺賠、資金加權年化報酬、最大回撤，以及「持續投入」對「只有首筆投入」的對照。因此終值差額不會被錯稱為純複利，而會說明其包含後續新增本金與價格／總報酬代理的共同影響。
+
+**策略師工作台**在送出回測前詢問資金用途、期限、容許回撤與每筆風險預算，並支援表單或 JSON 導入入場、固定止損、固定止盈、移動停利、時間停損與出場優先順序。引擎在前一交易日觸發條件、下一交易日收盤成交，並將 `signalDate`、`executionDate`、出場理由及觸發門檻寫入交易紀錄。這種延遲不能消除跳空與滑價，但能避免以同日收盤決定又同日成交的前視偏誤。
+
+| 已完成能力 | 使用者可見設計 | 仍然不能宣稱的事 |
+|---|---|---|
+| 多次投入與比較 | 本金與資產價值雙線、批次表、持續／不再投入對照 | 後續本金造成的終值差額是策略優勢或純複利 |
+| 規則化風險出場 | 資金條件問卷、規則摘要、JSON 導入、出場理由與優先序 | 止損／止盈能以門檻價格成交，或產品已判定個人適合度 |
+| 日線 K 棒 | 淨值／K 棒切換；完整 OHLC 才畫 K 棒，否則直接說明不可用 | 由 K 棒 high／low 推斷盤中先觸發哪一個停損／停利 |
+| 多資產識別 | 美股、`.TW`、`.TWO`、加密代號與期貨代號分類；市場特定披露 | 所有市場適用相同交易日、股利、成交與風險模型 |
+| 期貨保護 | 未有合約乘數、保證金、到期與展期方法時拒絕金額型模擬 | 連續期貨價格等同可直接投入的現貨資產 |
+
+Yahoo 的市場覆蓋說明列出臺灣證券交易所 `.TW`、櫃買中心 `.TWO`、全球加密資料及多個美國期貨交易所，且特別指出資料僅供資訊用途。[4] CME 說明連續期貨序列可依活躍或近月合約拼接，切換方法會影響長期歷史價格，因此期貨回測必須保存合約與展期方法。[5] 加密資料則必須保存交易所、交易對與時間桶；例如 Coinbase 的燭圖 API 將每根 K 棒定義為時間桶內的 low、high、open、close 與 volume，且長區間需要分頁取得。[6]
+
+下一個最有價值的驗證並非新增更多指標，而是完成三個可推翻的護欄：第一，為策略加碼規則與批次成本建立完整資料契約；第二，建立 point-in-time 股票池、訓練／驗證切分與參數敏感度測試；第三，只有取得授權的合約乘數、保證金、展期與結算資料後，才開放期貨的金額型損益回測。當任何一個護欄缺失時，產品應寧可限制功能，也不應輸出看似精確的績效。
+
 ## References
 
 [1] [Threads 貼文：假如 2004 買入 100 萬谷歌](https://www.threads.com/@wu06185/post/DcdFj7MD672)  
 [2] [Yahoo Help：What is the adjusted close?](https://help.yahoo.com/kb/SLN28256.html)  
 [3] [Massive：Splits — Stocks REST API](https://massive.com/docs/rest/stocks/corporate-actions/splits)
+[4] [Yahoo Help：Exchanges and data providers on Yahoo Finance](https://help.yahoo.com/kb/SLN2310.html)
+[5] [CME Group：Continuous Price Series](https://www.cmegroup.com/market-data/cme-group-continuous-price-series.html)
+[6] [Coinbase Developer Documentation：Get product candles](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-candles)

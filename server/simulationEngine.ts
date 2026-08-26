@@ -10,7 +10,7 @@ import {
 type YahooChartResult = {
   meta?: { currency?: string; symbol?: string; longName?: string; shortName?: string; exchangeName?: string };
   timestamp?: number[];
-  indicators?: { quote?: Array<{ close?: Array<number | null> }>; adjclose?: Array<{ adjclose?: Array<number | null> }> };
+  indicators?: { quote?: Array<{ open?: Array<number | null>; high?: Array<number | null>; low?: Array<number | null>; close?: Array<number | null>; volume?: Array<number | null> }>; adjclose?: Array<{ adjclose?: Array<number | null> }> };
   events?: {
     dividends?: Record<string, { date?: number; amount?: number }>;
     splits?: Record<string, { date?: number; numerator?: number; denominator?: number; splitRatio?: string }>;
@@ -25,6 +25,7 @@ export type NormalizedChart = {
   points: MarketPoint[];
   actions: CorporateAction[];
   missingObservationCount: number;
+  marketType: "us_equity" | "taiwan_twse" | "taiwan_otc" | "crypto" | "futures" | "unknown";
 };
 
 const CALCULATOR_VERSION = "2026.08.26-v1";
@@ -34,12 +35,31 @@ function toIsoDate(timestamp: number) {
   return new Date(timestamp * 1000).toISOString().slice(0, 10);
 }
 
+export function classifyMarket(ticker: string): NormalizedChart["marketType"] {
+  const symbol = ticker.toUpperCase();
+  if (symbol.endsWith(".TW")) return "taiwan_twse";
+  if (symbol.endsWith(".TWO")) return "taiwan_otc";
+  if (symbol.endsWith("=F")) return "futures";
+  if (/^[A-Z0-9]+-(USD|USDT|BTC|ETH)$/.test(symbol)) return "crypto";
+  if (/^[A-Z.^][A-Z0-9.^-]{0,15}$/.test(symbol)) return "us_equity";
+  return "unknown";
+}
+
+export function hasCompleteValidOhlc(point: MarketPoint) {
+  if (![point.open, point.high, point.low, point.close].every(value => typeof value === "number" && Number.isFinite(value) && value > 0)) return false;
+  return point.low! <= Math.min(point.open!, point.close) && point.high! >= Math.max(point.open!, point.close);
+}
+
 function normalizeChart(payload: unknown, requestedTicker: string): NormalizedChart {
   const result = (payload as { chart?: { result?: YahooChartResult[] } })?.chart?.result?.[0];
   if (!result?.timestamp || !result.indicators?.quote?.[0]?.close) {
     throw new Error("NO_TRADING_DATA");
   }
   const closeSeries = result.indicators.quote[0].close ?? [];
+  const openSeries = result.indicators.quote[0].open ?? [];
+  const highSeries = result.indicators.quote[0].high ?? [];
+  const lowSeries = result.indicators.quote[0].low ?? [];
+  const volumeSeries = result.indicators.quote[0].volume ?? [];
   const adjustedSeries = result.indicators.adjclose?.[0]?.adjclose ?? [];
   let missingObservationCount = 0;
   const points = result.timestamp.flatMap((timestamp, index) => {
@@ -49,7 +69,11 @@ function normalizeChart(payload: unknown, requestedTicker: string): NormalizedCh
       missingObservationCount += 1;
       return [];
     }
-    return [{ date: toIsoDate(timestamp), close, adjustedClose: typeof adjustedClose === "number" ? adjustedClose : undefined }];
+    const open = openSeries[index];
+    const high = highSeries[index];
+    const low = lowSeries[index];
+    const volume = volumeSeries[index];
+    return [{ date: toIsoDate(timestamp), close, adjustedClose: typeof adjustedClose === "number" ? adjustedClose : undefined, open: typeof open === "number" && Number.isFinite(open) ? open : undefined, high: typeof high === "number" && Number.isFinite(high) ? high : undefined, low: typeof low === "number" && Number.isFinite(low) ? low : undefined, volume: typeof volume === "number" && Number.isFinite(volume) ? volume : undefined }];
   });
 
   const dividends = Object.values(result.events?.dividends ?? {}).flatMap(event => {
@@ -75,6 +99,7 @@ function normalizeChart(payload: unknown, requestedTicker: string): NormalizedCh
     points,
     actions: [...dividends, ...splits].sort((a, b) => a.date.localeCompare(b.date)),
     missingObservationCount,
+    marketType: classifyMarket(result.meta?.symbol ?? requestedTicker),
   };
 }
 
@@ -102,6 +127,9 @@ export async function loadChart(ticker: string, startDate: string) {
 
 export async function createSimulationPreview(input: SimulationInput) {
   const asset = await loadChart(input.ticker, input.purchaseDate);
+  if (asset.marketType === "futures") {
+    throw new Error("FUTURES_CONTRACT_SPEC_REQUIRED");
+  }
   if (asset.currency !== input.investmentCurrency) {
     const error = new Error("CURRENCY_CONVERSION_REQUIRED");
     Object.assign(error, { quoteCurrency: asset.currency });
@@ -137,7 +165,7 @@ export async function createSimulationPreview(input: SimulationInput) {
   }, 0);
 
   return {
-    asset: { ticker: asset.ticker, name: asset.name, quoteCurrency: asset.currency, exchangeName: asset.exchangeName },
+    asset: { ticker: asset.ticker, name: asset.name, quoteCurrency: asset.currency, exchangeName: asset.exchangeName, marketType: asset.marketType },
     input,
     returnBasisLabel: input.returnBasis === "price" ? "價格報酬（不含股利再投資）" : "股利再投資總報酬代理（adjusted close）",
     simulation,
@@ -166,6 +194,7 @@ export async function createSimulationPreview(input: SimulationInput) {
       tax: "未納入：稅務受司法管轄區、帳戶與個案影響。",
       fx: "僅於投入幣別與報價幣別一致時計算；跨幣別情境須使用經驗證的歷史 FX 序列。",
       gapHandling: "缺失收盤價不插補；連續日期差距會記錄於資料品質資訊。",
+      marketScope: asset.marketType === "taiwan_twse" ? "市場分類：臺股上市（.TW）。仍須自行確認交易制度、整股／零股、漲跌停與資料延遲。" : asset.marketType === "taiwan_otc" ? "市場分類：臺股上櫃（.TWO）。仍須自行確認交易制度、整股／零股、漲跌停與資料延遲。" : asset.marketType === "crypto" ? "市場分類：加密資產。日線取決於資料供應商的交易所與時間桶；市場 24/7、費率、滑價與保管風險未納入。" : asset.marketType === "us_equity" ? "市場分類：美股／ETF 類別。日線回測不模擬盤中觸價、點差、滑價、停牌或委託失敗。" : "市場分類未能可靠辨識；請核對代號、交易所、幣別與資料範圍。",
     },
   };
 }
