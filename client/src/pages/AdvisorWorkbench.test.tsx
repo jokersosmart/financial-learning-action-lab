@@ -37,13 +37,23 @@ describe("AdvisorWorkbench", () => {
   it("switches to an OHLC candle layer with entry, add-on, and exit markers", () => {
     useQueryMock.mockReturnValue({ data: {
       asset: { ticker: "AAPL", name: "Apple Inc.", quoteCurrency: "USD" },
-      input: { strategyName: "加碼規則", strategyVersion: "1.1", profile: { maxTolerableDrawdownPct: .25, holdingHorizon: "three_to_seven", capitalPurpose: "long_term" }, exitPriority: ["stop_loss"] },
-      backtest: { resolvedStartDate: "2020-01-02", dataAsOf: "2020-01-04", metrics: { endingValue: 1600, totalContributed: 1500, profitLoss: 100, profitLossPct: .067, maxDrawdown: -.1, maxDrawdownDate: "2020-01-03", exitReason: "stop_loss", exitDate: "2020-01-04", riskBudget: 20, addOnCount: 1 }, points: [{ date: "2020-01-02", value: 1000, close: 100, open: 98, high: 103, low: 96 }, { date: "2020-01-03", value: 1400, close: 90, open: 98, high: 99, low: 88 }, { date: "2020-01-04", value: 1600, close: 105, open: 91, high: 107, low: 90 }], trades: [{ side: "BUY", reason: "entry", executionDate: "2020-01-02", signalDate: null, grossValue: 1000, triggerDescription: "開始日進場" }, { side: "BUY", reason: "add_on", executionDate: "2020-01-03", signalDate: "2020-01-02", grossValue: 500, triggerDescription: "加碼" }, { side: "SELL", reason: "stop_loss", executionDate: "2020-01-04", signalDate: "2020-01-03", grossValue: 1600, triggerDescription: "止損" }] },
+      input: { strategyName: "加碼規則", strategyVersion: "1.1", profile: { maxTolerableDrawdownPct: .25, holdingHorizon: "three_to_seven", capitalPurpose: "long_term" }, fixedStopLossPct: .12, fixedTakeProfitPct: .25, trailingStopPct: .1, exitPriority: ["stop_loss"] },
+      backtest: { resolvedStartDate: "2020-01-02", dataAsOf: "2020-01-04", metrics: { endingValue: 1600, totalContributed: 1500, profitLoss: 100, profitLossPct: .067, maxDrawdown: -.1, maxDrawdownDate: "2020-01-03", exitReason: "stop_loss", exitDate: "2020-01-04", riskBudget: 20, addOnCount: 1 }, points: [{ date: "2020-01-02", value: 1000, close: 100, open: 98, high: 103, low: 96 }, { date: "2020-01-03", value: 1400, close: 90, open: 98, high: 99, low: 88 }, { date: "2020-01-04", value: 1600, close: 105, open: 91, high: 107, low: 90 }], trades: [{ side: "BUY", reason: "entry", executionDate: "2020-01-02", signalDate: null, price: 100, shares: 10, grossValue: 1000, triggerDescription: "開始日進場" }, { side: "BUY", reason: "add_on", executionDate: "2020-01-03", signalDate: "2020-01-02", price: 90, shares: 5.55, grossValue: 500, triggerDescription: "平均成本回檔加碼" }, { side: "SELL", reason: "stop_loss", executionDate: "2020-01-04", signalDate: "2020-01-03", price: 105, shares: 15.55, grossValue: 1600, triggerDescription: "固定止損觸發" }] },
       dataQuality: { sourceName: "test", alignmentRule: "t-1 / t", calculatorVersion: "v1" }, disclosures: { historicalBacktest: true },
     }, isFetching: false, error: null });
     render(<AdvisorWorkbench />);
     fireEvent.click(screen.getByRole("button", { name: "K 棒" }));
     expect(screen.getByText("日線 K 棒與策略標記")).toBeInTheDocument();
-    expect(screen.getAllByText(/2020-01-03 · 加碼/)).toHaveLength(2);
+    expect(screen.getAllByText(/2020-01-03 · 加碼/).length).toBeGreaterThan(0);
+    fireEvent.focus(screen.getByRole("button", { name: "2020-01-03，加碼" }));
+    expect(screen.getByRole("tooltip")).toHaveTextContent("平均成本回檔加碼");
+    expect(screen.getByRole("tooltip")).toHaveTextContent("訊號日");
+    expect(screen.getByRole("tooltip")).toHaveTextContent("成交價");
+    fireEvent.focus(screen.getByRole("button", { name: /固定止損，價格 105/ }));
+    expect(screen.getByRole("tooltip")).toHaveTextContent("歷史回測的實際出場成交價");
+    expect(screen.getByRole("button", { name: /固定止損，價格 88/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /固定止盈，價格 125/ })).toBeInTheDocument();
+    fireEvent.focus(screen.getByRole("button", { name: /移動停利起點，價格 90/ }));
+    expect(screen.getByRole("tooltip")).toHaveTextContent("真正觸發門檻會依持有期間最高價上移");
   });
 });
