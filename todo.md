@@ -26,4 +26,4 @@
 - [x] 新增 Home 頁面 Vitest，驗證未提交表單時的「非市場資料／非績效」動畫預覽與策略工作台入口。
 - [x] 新增 StrategyWorkbench 前端測試，明確覆蓋 monthly + short_ma 與 quarterly + rebalance_only 兩組規則的結果標題與披露文字。
 - [x] 讓策略前端測試的兩組規則回傳不同回測結果，並驗證使用者可見 KPI 或持倉／交易摘要會隨規則改變。
-- [ ] 將擴充後的程式與策略文件同步至 GitHub 私人備份。
+- [x] 已將擴充後的程式與策略文件同步至 GitHub 私人備份：jokersosmart/historical-investment-visualizer。
