@@ -19,6 +19,7 @@ const visibleBounds = (total: number, start: number, end: number) => {
 type ActiveHint = { type: "marker"; item: CandleMarker; x: number; y: number } | { type: "line"; item: CandleReferenceLine; x: number; y: number };
 type WindowRange = { start: number; end: number };
 type ChartBookmark = { id: string; name: string; scope: string; startDate: string; endDate: string; visibleCount: number; mode: "latest" | "events" | "custom"; createdAt: string };
+type StrategyEventBookmark = { id: string; name: string; marker: CandleMarker; start: number; end: number; visibleCount: number };
 const bookmarkStoragePrefix = "historical-investment-visualizer:kline-bookmarks:";
 
 export function CandlestickPanel({ points, markers = [], referenceLines = [], bookmarkScope }: { points: CandlePoint[]; markers?: CandleMarker[]; referenceLines?: CandleReferenceLine[]; bookmarkScope?: string }) {
@@ -38,6 +39,17 @@ export function CandlestickPanel({ points, markers = [], referenceLines = [], bo
   const [touchState, setTouchState] = useState<{ kind: "pan"; x: number; range: WindowRange } | { kind: "pinch"; distance: number; range: WindowRange } | null>(null);
   const [bookmarkName, setBookmarkName] = useState("");
   const [bookmarks, setBookmarks] = useState<ChartBookmark[]>([]);
+  const strategyEventBookmarks = useMemo<StrategyEventBookmark[]>(() => markers.flatMap((marker, index) => {
+    const names: Partial<Record<CandleMarkerKind, string>> = { entry: "入場", add_on: "加碼", exit: "出場" };
+    const eventName = names[marker.kind];
+    const executionDate = marker.executionDate ?? marker.date;
+    const eventIndex = candles.findIndex(point => point.date === executionDate);
+    if (!eventName || eventIndex < 0) return [];
+    const start = Math.max(0, eventIndex - 20);
+    const end = Math.min(candles.length, eventIndex + 21);
+    const suffix = marker.kind === "exit" && marker.label ? ` · ${marker.label}` : "";
+    return [{ id: `strategy-event:${marker.id ?? `${executionDate}-${marker.kind}-${index}`}`, name: `${eventName}${suffix} · ${executionDate}`, marker: { ...marker, executionDate }, start, end, visibleCount: end - start }];
+  }), [markers, candles]);
 
   useEffect(() => {
     setRange(defaultRange);
@@ -156,6 +168,24 @@ export function CandlestickPanel({ points, markers = [], referenceLines = [], bo
   const deleteBookmark = (bookmark: ChartBookmark) => {
     if (persistBookmarks(bookmarks.filter(item => item.id !== bookmark.id))) setRangeError(`已刪除「${bookmark.name}」視角。`);
   };
+  const applyStrategyEventBookmark = (bookmark: StrategyEventBookmark) => {
+    applyRange({ start: bookmark.start, end: bookmark.end }, "events");
+    setActiveHint({ type: "marker", item: bookmark.marker, x: width * .5, y: 38 });
+    setRangeError(`已跳至「${bookmark.name}」。`);
+  };
+  const saveStrategyEventBookmark = (eventBookmark: StrategyEventBookmark) => {
+    const baseName = `${eventBookmark.name} 視角`.slice(0, 32);
+    let name = baseName;
+    let duplicateNumber = 2;
+    while (bookmarks.some(item => item.name === name)) {
+      const suffix = ` (${duplicateNumber})`;
+      name = `${baseName.slice(0, Math.max(1, 32 - suffix.length))}${suffix}`;
+      duplicateNumber += 1;
+    }
+    const bookmark: ChartBookmark = { id: `${Date.now()}-${name}`, name, scope: resolvedBookmarkScope, startDate: candles[eventBookmark.start]?.date ?? "", endDate: candles[Math.max(eventBookmark.start, eventBookmark.end - 1)]?.date ?? "", visibleCount: eventBookmark.visibleCount, mode: "events", createdAt: new Date().toISOString() };
+    const next = [bookmark, ...bookmarks].slice(0, 12);
+    if (persistBookmarks(next)) setRangeError(name === baseName ? `已將「${eventBookmark.name}」另存為個人視角。` : `同名書籤已保留；已另存為「${name}」。`);
+  };
   const focusEvents = () => {
     const candidateIndex = hiddenEventIndexes.at(-1) ?? markers.map(marker => candles.findIndex(point => point.date === marker.date)).filter(index => index >= 0).at(-1);
     if (candidateIndex === undefined) return;
@@ -236,6 +266,7 @@ export function CandlestickPanel({ points, markers = [], referenceLines = [], bo
       <div className="kline-bookmark-create"><label>視角書籤<input aria-label="視角書籤名稱" value={bookmarkName} maxLength={32} placeholder="例如：財報後整理" onChange={event => setBookmarkName(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); saveBookmark(); } }} /></label><button type="button" onClick={saveBookmark}>儲存視角</button></div>
       {bookmarks.length ? <div className="kline-bookmark-list">{bookmarks.map(bookmark => <div key={bookmark.id}><button type="button" className="kline-bookmark-apply" onClick={() => applyBookmark(bookmark)} aria-label={`套用視角 ${bookmark.name}`}><strong>{bookmark.name}</strong><small>{bookmark.startDate} 至 {bookmark.endDate} · {bookmark.visibleCount} 根</small></button><button type="button" className="kline-bookmark-delete" onClick={() => deleteBookmark(bookmark)} aria-label={`刪除視角 ${bookmark.name}`}>刪除</button></div>)}</div> : <p className="kline-bookmark-empty">尚未儲存視角；書籤只保留此資料集的畫面偏好。</p>}
     </div>
+    <div className="kline-event-bookmarks" aria-label="策略事件自動書籤"><div><strong>策略事件書籤</strong><small>由目前回測交易產生，只在相同資料集顯示。</small></div>{strategyEventBookmarks.length ? <div className="kline-event-bookmark-list">{strategyEventBookmarks.map(bookmark => <div key={bookmark.id}><button type="button" className="kline-event-bookmark-apply" onClick={() => applyStrategyEventBookmark(bookmark)} aria-label={`跳轉至 ${bookmark.name}`}><strong>{bookmark.name}</strong><small>訊號 {bookmark.marker.signalDate ?? "—"} · 成交價 {bookmark.marker.price !== null && bookmark.marker.price !== undefined ? formatNumber(bookmark.marker.price) : "—"}</small></button><button type="button" className="kline-event-bookmark-save" onClick={() => saveStrategyEventBookmark(bookmark)} aria-label={`將 ${bookmark.name} 另存為個人視角`}>另存</button></div>)}</div> : <p className="kline-bookmark-empty">此資料集尚無可建立的策略事件書籤。</p>}</div>
     <div className="kline-window-status" role="status">{sample[0].date} 至 {sample.at(-1)?.date} · {sample.length} 根日線{viewMode === "events" ? " · 交易事件焦點" : ""}</div>
     {rangeError && <p className="kline-range-error" role="alert">{rangeError}</p>}
     <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label="日線 K 棒圖" style={{ touchAction: "none" }} onWheel={handleWheel} onDoubleClick={handleDoubleClick} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={releasePointer} onPointerCancel={releasePointer} onTouchStart={handleTouchStart} onTouchMove={handleTouchMove} onTouchEnd={releaseTouch} onTouchCancel={releaseTouch} onMouseLeave={() => { setActiveHint(null); setDragState(null); }}>

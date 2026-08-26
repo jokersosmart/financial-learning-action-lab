@@ -3,6 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { CandlestickPanel } from "./CandlestickPanel";
 
 const points = Array.from({ length: 190 }, (_, index) => ({ date: `D${String(index + 1).padStart(3, "0")}`, open: 100 + index, high: 103 + index, low: 97 + index, close: 101 + index }));
@@ -101,5 +102,39 @@ describe("CandlestickPanel", () => {
     render(<CandlestickPanel points={datedPoints} bookmarkScope="advisor:AAPL:price" />);
     fireEvent.click(screen.getByRole("button", { name: "刪除視角 財報後整理" }));
     expect(screen.queryByRole("button", { name: "套用視角 財報後整理" })).not.toBeInTheDocument();
+  });
+
+  it("builds dataset-scoped strategy event bookmarks for entry, add-on, and exit without changing OHLC data", async () => {
+    const user = userEvent.setup();
+    const datedPoints = Array.from({ length: 120 }, (_, index) => {
+      const date = new Date(Date.UTC(2021, 0, index + 1)).toISOString().slice(0, 10);
+      return { date, open: 100 + index, high: 103 + index, low: 97 + index, close: 101 + index };
+    });
+    const entry = { id: "event-entry", date: datedPoints[30]?.date ?? "", executionDate: datedPoints[30]?.date ?? "", signalDate: datedPoints[29]?.date ?? "", price: 131, label: "買進", kind: "entry" as const };
+    const addOn = { id: "event-add", date: datedPoints[60]?.date ?? "", executionDate: datedPoints[60]?.date ?? "", signalDate: datedPoints[59]?.date ?? "", price: 161, label: "加碼", kind: "add_on" as const };
+    const exit = { id: "event-exit", date: datedPoints[90]?.date ?? "", executionDate: datedPoints[90]?.date ?? "", signalDate: datedPoints[89]?.date ?? "", price: 191, label: "固定止盈", kind: "exit" as const };
+    render(<CandlestickPanel points={datedPoints} markers={[entry, addOn, exit]} bookmarkScope="advisor:AAPL:event-bookmarks" />);
+    expect(screen.getByRole("button", { name: `跳轉至 入場 · ${entry.executionDate}` })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: `跳轉至 加碼 · ${addOn.executionDate}` })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: `跳轉至 出場 · 固定止盈 · ${exit.executionDate}` })).toBeInTheDocument();
+    const addOnJump = screen.getByRole("button", { name: `跳轉至 加碼 · ${addOn.executionDate}` });
+    addOnJump.focus();
+    expect(addOnJump).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("status")).toHaveTextContent("交易事件焦點");
+    expect(screen.getByRole("tooltip")).toHaveTextContent(addOn.executionDate);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("161");
+    fireEvent.change(screen.getByLabelText("視角書籤名稱"), { target: { value: `加碼 · ${addOn.executionDate} 視角` } });
+    fireEvent.click(screen.getByRole("button", { name: "儲存視角" }));
+    const addOnSave = screen.getByRole("button", { name: `將 加碼 · ${addOn.executionDate} 另存為個人視角` });
+    addOnSave.focus();
+    expect(addOnSave).toHaveFocus();
+    await user.keyboard(" ");
+    expect(screen.getByRole("button", { name: `套用視角 加碼 · ${addOn.executionDate} 視角` })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: `套用視角 加碼 · ${addOn.executionDate} 視角 (2)` })).toBeInTheDocument();
+    cleanup();
+    render(<CandlestickPanel points={datedPoints} bookmarkScope="advisor:MSFT:event-bookmarks" />);
+    expect(screen.getByText("此資料集尚無可建立的策略事件書籤。")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: `套用視角 加碼 · ${addOn.executionDate} 視角` })).not.toBeInTheDocument();
   });
 });
