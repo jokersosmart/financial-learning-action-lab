@@ -31,6 +31,7 @@ export function CandlestickPanel({ points, markers = [], referenceLines = [] }: 
   const [draftEnd, setDraftEnd] = useState("");
   const [rangeError, setRangeError] = useState("");
   const [dragState, setDragState] = useState<{ pointerId: number; x: number; range: WindowRange } | null>(null);
+  const [touchState, setTouchState] = useState<{ kind: "pan"; x: number; range: WindowRange } | { kind: "pinch"; distance: number; range: WindowRange } | null>(null);
 
   useEffect(() => {
     setRange(defaultRange);
@@ -136,9 +137,43 @@ export function CandlestickPanel({ points, markers = [], referenceLines = [] }: 
     event.preventDefault();
     changeZoom(event.deltaY < 0 ? "in" : "out");
   };
+  const handleDoubleClick = () => applyRange(defaultRange, "latest");
+  const touchDistance = (first: React.Touch, second: React.Touch) => Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY);
+  const handleTouchStart = (event: React.TouchEvent<SVGSVGElement>) => {
+    if (event.target instanceof SVGElement && event.target.closest("[role=button]")) return;
+    if (event.touches.length >= 2) {
+      event.preventDefault();
+      setTouchState({ kind: "pinch", distance: touchDistance(event.touches[0], event.touches[1]), range });
+      return;
+    }
+    if (event.touches.length === 1) {
+      setTouchState({ kind: "pan", x: event.touches[0].clientX, range });
+    }
+  };
+  const handleTouchMove = (event: React.TouchEvent<SVGSVGElement>) => {
+    if (!touchState) return;
+    event.preventDefault();
+    if (touchState.kind === "pinch" && event.touches.length >= 2) {
+      const scale = touchDistance(event.touches[0], event.touches[1]) / Math.max(1, touchState.distance);
+      const currentSize = touchState.range.end - touchState.range.start;
+      const nextSize = Math.max(20, Math.min(candles.length, Math.round(currentSize / Math.max(.25, Math.min(4, scale)))));
+      const center = Math.floor((touchState.range.start + touchState.range.end) / 2);
+      setRange(visibleBounds(candles.length, center - Math.floor(nextSize / 2), center + Math.ceil(nextSize / 2)));
+      setViewMode("custom");
+      setActiveHint(null);
+      return;
+    }
+    if (touchState.kind === "pan" && event.touches.length === 1) {
+      const delta = Math.round((touchState.x - event.touches[0].clientX) / Math.max(1, 560 / Math.max(1, touchState.range.end - touchState.range.start)));
+      setRange(visibleBounds(candles.length, touchState.range.start + delta, touchState.range.end + delta));
+      setViewMode("custom");
+      setActiveHint(null);
+    }
+  };
+  const releaseTouch = () => setTouchState(null);
 
-  return <section className={`kline-frame ${reducedMotion ? "reduced-motion" : ""} ${dragState ? "is-panning" : ""}`} aria-label="日線 K 棒、交易事件與風險價格線">
-    <div className="kline-toolbar"><div className="kline-instruction">滾輪縮放、拖曳平移，或以日期與快捷鍵檢視不同時間段；懸停／Tab 聚焦事件可檢視細節。</div>{markers.length > 0 && <button type="button" className="kline-event-focus" onClick={focusEvents}>交易事件焦點</button>}</div>
+  return <section className={`kline-frame ${reducedMotion ? "reduced-motion" : ""} ${dragState || touchState ? "is-panning" : ""}`} aria-label="日線 K 棒、交易事件與風險價格線">
+    <div className="kline-toolbar"><div className="kline-instruction">滾輪縮放、拖曳平移或雙擊重設；手機可雙指縮放、單指平移。也可用日期、按鈕與鍵盤探索不同時間段。</div>{markers.length > 0 && <button type="button" className="kline-event-focus" onClick={focusEvents}>交易事件焦點</button>}</div>
     <div className="kline-navigator" aria-label="K 棒時間導航">
       <div className="kline-presets" aria-label="快捷範圍"><button type="button" onClick={() => setPreset(22)}>1M</button><button type="button" onClick={() => setPreset(66)}>3M</button><button type="button" onClick={() => setPreset(252)}>1Y</button><button type="button" onClick={() => setPreset("all")}>全期間</button></div>
       <div className="kline-pan-zoom"><button type="button" onClick={() => pan(-1)} aria-label="向較早日期平移">←</button><button type="button" onClick={() => changeZoom("out")} aria-label="縮小 K 棒時間範圍">−</button><button type="button" onClick={() => changeZoom("in")} aria-label="放大 K 棒時間範圍">＋</button><button type="button" onClick={() => pan(1)} aria-label="向較晚日期平移">→</button></div>
@@ -146,7 +181,7 @@ export function CandlestickPanel({ points, markers = [], referenceLines = [] }: 
     </div>
     <div className="kline-window-status" role="status">{sample[0].date} 至 {sample.at(-1)?.date} · {sample.length} 根日線{viewMode === "events" ? " · 交易事件焦點" : ""}</div>
     {rangeError && <p className="kline-range-error" role="alert">{rangeError}</p>}
-    <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label="日線 K 棒圖" onWheel={handleWheel} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={releasePointer} onPointerCancel={releasePointer} onMouseLeave={() => { setActiveHint(null); setDragState(null); }}>
+    <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label="日線 K 棒圖" style={{ touchAction: "none" }} onWheel={handleWheel} onDoubleClick={handleDoubleClick} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={releasePointer} onPointerCancel={releasePointer} onTouchStart={handleTouchStart} onTouchMove={handleTouchMove} onTouchEnd={releaseTouch} onTouchCancel={releaseTouch} onMouseLeave={() => { setActiveHint(null); setDragState(null); }}>
       <path className="kline-grid" d={`M0,${height * .25}H${width} M0,${height * .5}H${width} M0,${height * .75}H${width}`} />
       {allReferenceLines.filter(line => Number.isFinite(line.price) && line.price > 0).map(line => <g key={line.id} role="button" tabIndex={0} aria-label={`${line.label}，價格 ${formatNumber(line.price)}`} onMouseEnter={() => showLine(line)} onFocus={() => showLine(line)} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); showLine(line); } }}><line x1={0} x2={width} y1={y(line.price)} y2={y(line.price)} className={`kline-reference-line ${line.kind}`} style={{ stroke: referenceColor[line.kind] }} /><rect x={width - 106} y={y(line.price) - 11} width={100} height={19} rx={4} className="kline-reference-label-bg" /><text x={width - 11} y={y(line.price) + 2} textAnchor="end" className="kline-reference-label" fill={referenceColor[line.kind]}>{line.label} {formatNumber(line.price)}</text></g>)}
       {sample.map((point, index) => {
