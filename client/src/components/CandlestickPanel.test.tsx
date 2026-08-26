@@ -16,12 +16,39 @@ describe("CandlestickPanel", () => {
   it("focuses an older trade event and exposes keyboard-accessible trade details without motion", () => {
     render(<CandlestickPanel points={points} markers={[{ id: "old-entry", date: "D010", executionDate: "D010", signalDate: "D009", price: 109, quantity: 12.5, amount: 1362.5, label: "買進", kind: "entry", detail: "前一日訊號、下一日成交" }]} />);
     expect(screen.getByLabelText("日線 K 棒、交易事件與風險價格線")).toHaveClass("reduced-motion");
-    expect(screen.getByText(/最近 160 根/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "交易事件" }));
+    expect(screen.getByRole("status")).toHaveTextContent("160 根日線");
+    fireEvent.click(screen.getByRole("button", { name: "交易事件焦點" }));
     expect(screen.getByText("日線 OHLC · 交易事件焦點")).toBeInTheDocument();
     fireEvent.focus(screen.getByRole("button", { name: "D010，買進" }));
     expect(screen.getByRole("tooltip")).toHaveTextContent("前一日訊號、下一日成交");
     expect(screen.getByRole("tooltip")).toHaveTextContent("訊號日");
     expect(screen.getByRole("tooltip")).toHaveTextContent("成交價");
+  });
+
+  it("supports preset ranges, zoom, custom dates, and drag panning without changing the data source", () => {
+    const datedPoints = Array.from({ length: 300 }, (_, index) => {
+      const date = new Date(Date.UTC(2020, 0, index + 1)).toISOString().slice(0, 10);
+      return { date, open: 100 + index, high: 103 + index, low: 97 + index, close: 101 + index };
+    });
+    const navigationMarker = { id: "range-entry", date: datedPoints[50]?.date ?? "", executionDate: datedPoints[50]?.date ?? "", signalDate: datedPoints[49]?.date ?? "", price: 151, quantity: 8, amount: 1208, label: "買進", kind: "entry" as const, detail: "導航後仍可追溯" };
+    render(<CandlestickPanel points={datedPoints} markers={[navigationMarker]} />);
+    fireEvent.click(screen.getByRole("button", { name: "1M" }));
+    expect(screen.getByRole("status")).toHaveTextContent("22 根日線");
+    fireEvent.click(screen.getByRole("button", { name: "放大 K 棒時間範圍" }));
+    expect(screen.getByRole("status")).toHaveTextContent("20 根日線");
+    fireEvent.change(screen.getByLabelText("K 棒起始日期"), { target: { value: datedPoints[40]?.date } });
+    fireEvent.change(screen.getByLabelText("K 棒結束日期"), { target: { value: datedPoints[100]?.date } });
+    fireEvent.click(screen.getByRole("button", { name: "套用" }));
+    expect(screen.getByRole("status")).toHaveTextContent("61 根日線");
+    const beforePan = screen.getByRole("status").textContent;
+    const chart = screen.getByRole("img", { name: "日線 K 棒圖" });
+    fireEvent.pointerDown(chart, { pointerId: 1, clientX: 500 });
+    fireEvent.pointerMove(chart, { pointerId: 1, clientX: 420 });
+    fireEvent.pointerUp(chart, { pointerId: 1, clientX: 420 });
+    expect(screen.getByRole("status").textContent).not.toBe(beforePan);
+    fireEvent.focus(screen.getByRole("button", { name: `${navigationMarker.date}，買進` }));
+    expect(screen.getByRole("tooltip")).toHaveTextContent(navigationMarker.signalDate);
+    expect(screen.getByRole("tooltip")).toHaveTextContent(navigationMarker.executionDate);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("151");
   });
 });

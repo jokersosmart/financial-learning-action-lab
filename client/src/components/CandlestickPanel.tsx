@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import "./CandlestickPanel.css";
 
 type CandlePoint = { date: string; open?: number; high?: number; low?: number; close: number };
 export type CandleMarkerKind = "contribution" | "entry" | "add_on" | "exit" | "signal" | "corporate_action";
@@ -9,27 +10,52 @@ const markerColor: Record<CandleMarkerKind, string> = { contribution: "#8f704b",
 const markerIcon: Record<CandleMarkerKind, string> = { contribution: "＋", entry: "B", add_on: "＋", exit: "S", signal: "◇", corporate_action: "◆" };
 const referenceColor: Record<CandleReferenceLine["kind"], string> = { stop_loss: "#b84a47", take_profit: "#188267", trailing_stop: "#9d6e18" };
 const formatNumber = (value: number) => new Intl.NumberFormat("zh-TW", { maximumFractionDigits: 2 }).format(value);
+const visibleBounds = (total: number, start: number, end: number) => {
+  const size = Math.max(2, Math.min(total, end - start));
+  const safeStart = Math.max(0, Math.min(total - size, start));
+  return { start: safeStart, end: safeStart + size };
+};
 
 type ActiveHint = { type: "marker"; item: CandleMarker; x: number; y: number } | { type: "line"; item: CandleReferenceLine; x: number; y: number };
+type WindowRange = { start: number; end: number };
 
 export function CandlestickPanel({ points, markers = [], referenceLines = [] }: { points: CandlePoint[]; markers?: CandleMarker[]; referenceLines?: CandleReferenceLine[] }) {
+  const candles = useMemo(() => points.filter(point => [point.open, point.high, point.low, point.close].every(value => typeof value === "number" && Number.isFinite(value))), [points]);
+  const sourceKey = useMemo(() => candles.map(point => point.date).join("|"), [candles]);
+  const defaultRange = useMemo<WindowRange>(() => ({ start: Math.max(0, candles.length - Math.min(160, candles.length)), end: candles.length }), [candles.length]);
+  const [range, setRange] = useState<WindowRange>(defaultRange);
   const [activeHint, setActiveHint] = useState<ActiveHint | null>(null);
   const [reducedMotion, setReducedMotion] = useState(false);
-  const [viewMode, setViewMode] = useState<"latest" | "events">("latest");
+  const [viewMode, setViewMode] = useState<"latest" | "events" | "custom">("latest");
+  const [draftStart, setDraftStart] = useState("");
+  const [draftEnd, setDraftEnd] = useState("");
+  const [rangeError, setRangeError] = useState("");
+  const [dragState, setDragState] = useState<{ pointerId: number; x: number; range: WindowRange } | null>(null);
+
+  useEffect(() => {
+    setRange(defaultRange);
+    setViewMode("latest");
+    setActiveHint(null);
+  }, [sourceKey, defaultRange.start, defaultRange.end]);
+
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
     const query = window.matchMedia("(prefers-reduced-motion: reduce)");
     const update = () => setReducedMotion(query.matches);
-    update(); query.addEventListener("change", update); return () => query.removeEventListener("change", update);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
   }, []);
 
-  const candles = points.filter(point => [point.open, point.high, point.low, point.close].every(value => typeof value === "number" && Number.isFinite(value)));
+  useEffect(() => {
+    setDraftStart(candles[range.start]?.date ?? "");
+    setDraftEnd(candles[Math.max(range.start, range.end - 1)]?.date ?? "");
+  }, [candles, range]);
+
   if (candles.length < 2) return <div className="kline-unavailable">此資料來源未回傳完整 OHLC，系統不會以收盤價猜補 K 棒。</div>;
-  const latestStart = Math.max(0, candles.length - 160);
-  const hiddenEventIndexes = markers.map(marker => candles.findIndex(point => point.date === marker.date)).filter(index => index >= 0 && index < latestStart);
-  const focusedEventIndex = hiddenEventIndexes.at(-1) ?? candles.findIndex(point => point.date === markers.at(-1)?.date);
-  const eventStart = focusedEventIndex >= 0 ? Math.max(0, Math.min(candles.length - 160, focusedEventIndex - 80)) : latestStart;
-  const sample = candles.slice(viewMode === "events" ? eventStart : latestStart, (viewMode === "events" ? eventStart : latestStart) + 160);
+
+  const sample = candles.slice(range.start, range.end);
+  const hiddenEventIndexes = markers.map(marker => candles.findIndex(point => point.date === marker.date)).filter(index => index >= 0 && (index < range.start || index >= range.end));
   const interactiveMarkers = useMemo(() => markers.filter(marker => sample.some(point => point.date === marker.date)).map((marker, index) => ({ ...marker, id: marker.id ?? `${marker.date}-${marker.kind}-${index}` })), [markers, sample]);
   const markerByDate = useMemo(() => interactiveMarkers.reduce<Record<string, CandleMarker[]>>((grouped, marker) => ({ ...grouped, [marker.date]: [...(grouped[marker.date] ?? []), marker] }), {}), [interactiveMarkers]);
   const inferredReferenceLines = useMemo(() => interactiveMarkers.flatMap(marker => {
@@ -41,33 +67,99 @@ export function CandlestickPanel({ points, markers = [], referenceLines = [] }: 
   const referencePrices = allReferenceLines.filter(line => Number.isFinite(line.price) && line.price > 0).map(line => line.price);
   const minimum = Math.min(...sample.map(point => point.low!), ...referencePrices);
   const maximum = Math.max(...sample.map(point => point.high!), ...referencePrices);
-  const width = 760; const height = 250; const xStep = width / sample.length;
+  const width = 760;
+  const height = 250;
+  const xStep = width / sample.length;
   const y = (value: number) => 16 + ((maximum - value) / Math.max(0.000001, maximum - minimum)) * (height - 32);
-  const showMarker = (item: CandleMarker, x: number, markerY: number) => setActiveHint({ type: "marker", item, x, y: markerY });
-  const showLine = (item: CandleReferenceLine) => setActiveHint({ type: "line", item, x: width - 24, y: y(item.price) });
+
+  const applyRange = (next: WindowRange, mode: "latest" | "events" | "custom" = "custom") => {
+    setRange(visibleBounds(candles.length, next.start, next.end));
+    setViewMode(mode);
+    setRangeError("");
+    setActiveHint(null);
+  };
+  const setPreset = (count: number | "all") => {
+    const size = count === "all" ? candles.length : Math.min(candles.length, count);
+    applyRange({ start: candles.length - size, end: candles.length }, "latest");
+  };
+  const changeZoom = (direction: "in" | "out") => {
+    const currentSize = range.end - range.start;
+    const nextSize = direction === "in" ? Math.max(20, Math.round(currentSize * .75)) : Math.min(candles.length, Math.ceil(currentSize * 1.35));
+    const center = Math.floor((range.start + range.end) / 2);
+    applyRange({ start: center - Math.floor(nextSize / 2), end: center + Math.ceil(nextSize / 2) }, "custom");
+  };
+  const pan = (direction: -1 | 1) => {
+    const step = Math.max(1, Math.round((range.end - range.start) * .25));
+    applyRange({ start: range.start + direction * step, end: range.end + direction * step }, "custom");
+  };
+  const applyDates = () => {
+    const start = candles.findIndex(point => point.date >= draftStart);
+    const endReversed = [...candles].reverse().findIndex(point => point.date <= draftEnd);
+    const end = endReversed < 0 ? -1 : candles.length - endReversed;
+    if (!draftStart || !draftEnd || start < 0 || end < 0 || start >= end - 1) {
+      setRangeError("請選擇資料範圍內、至少包含兩個交易日的起訖日期。");
+      return;
+    }
+    applyRange({ start, end }, "custom");
+  };
   const focusEvents = () => {
+    const candidateIndex = hiddenEventIndexes.at(-1) ?? markers.map(marker => candles.findIndex(point => point.date === marker.date)).filter(index => index >= 0).at(-1);
+    if (candidateIndex === undefined) return;
+    const size = Math.min(160, candles.length);
+    const next = visibleBounds(candles.length, candidateIndex - Math.floor(size / 2), candidateIndex - Math.floor(size / 2) + size);
+    const marker = markers.find(item => candles[candidateIndex]?.date === item.date);
+    setRange(next);
     setViewMode("events");
-    const focusDate = candles[focusedEventIndex]?.date;
-    const marker = focusDate ? markers.find(item => item.date === focusDate) : undefined;
+    setRangeError("");
     if (marker) setActiveHint({ type: "marker", item: marker, x: width * .5, y: 38 });
   };
+  const showMarker = (item: CandleMarker, x: number, markerY: number) => setActiveHint({ type: "marker", item, x, y: markerY });
+  const showLine = (item: CandleReferenceLine) => setActiveHint({ type: "line", item, x: width - 24, y: y(item.price) });
+  const handlePointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
+    if (event.target instanceof SVGElement && event.target.closest("[role=button]")) return;
+    if (typeof event.currentTarget.setPointerCapture === "function") event.currentTarget.setPointerCapture(event.pointerId);
+    setDragState({ pointerId: event.pointerId, x: event.clientX, range });
+  };
+  const handlePointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
+    if (!dragState || dragState.pointerId !== event.pointerId) return;
+    const delta = Math.round((dragState.x - event.clientX) / Math.max(1, 560 / Math.max(1, dragState.range.end - dragState.range.start)));
+    const next = visibleBounds(candles.length, dragState.range.start + delta, dragState.range.end + delta);
+    setRange(next);
+    setViewMode("custom");
+    setActiveHint(null);
+  };
+  const releasePointer = (event: React.PointerEvent<SVGSVGElement>) => {
+    if (dragState?.pointerId === event.pointerId && typeof event.currentTarget.hasPointerCapture === "function" && event.currentTarget.hasPointerCapture(event.pointerId) && typeof event.currentTarget.releasePointerCapture === "function") event.currentTarget.releasePointerCapture(event.pointerId);
+    setDragState(null);
+  };
+  const handleWheel = (event: React.WheelEvent<SVGSVGElement>) => {
+    event.preventDefault();
+    changeZoom(event.deltaY < 0 ? "in" : "out");
+  };
 
-  return <section className={`kline-frame ${reducedMotion ? "reduced-motion" : ""}`} aria-label="日線 K 棒、交易事件與風險價格線">
-    <div className="kline-toolbar"><div className="kline-instruction">懸停或以 Tab 聚焦事件，即可檢視訊號、成交與資金細節。</div>{hiddenEventIndexes.length > 0 && <div className="kline-window-toggle" aria-label="K 棒時間範圍"><button type="button" className={viewMode === "latest" ? "active" : ""} onClick={() => { setViewMode("latest"); setActiveHint(null); }}>最近日線</button><button type="button" className={viewMode === "events" ? "active" : ""} onClick={focusEvents}>交易事件</button></div>}</div>
-    <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label="日線 K 棒圖" onMouseLeave={() => setActiveHint(null)}>
+  return <section className={`kline-frame ${reducedMotion ? "reduced-motion" : ""} ${dragState ? "is-panning" : ""}`} aria-label="日線 K 棒、交易事件與風險價格線">
+    <div className="kline-toolbar"><div className="kline-instruction">滾輪縮放、拖曳平移，或以日期與快捷鍵檢視不同時間段；懸停／Tab 聚焦事件可檢視細節。</div>{markers.length > 0 && <button type="button" className="kline-event-focus" onClick={focusEvents}>交易事件焦點</button>}</div>
+    <div className="kline-navigator" aria-label="K 棒時間導航">
+      <div className="kline-presets" aria-label="快捷範圍"><button type="button" onClick={() => setPreset(22)}>1M</button><button type="button" onClick={() => setPreset(66)}>3M</button><button type="button" onClick={() => setPreset(252)}>1Y</button><button type="button" onClick={() => setPreset("all")}>全期間</button></div>
+      <div className="kline-pan-zoom"><button type="button" onClick={() => pan(-1)} aria-label="向較早日期平移">←</button><button type="button" onClick={() => changeZoom("out")} aria-label="縮小 K 棒時間範圍">−</button><button type="button" onClick={() => changeZoom("in")} aria-label="放大 K 棒時間範圍">＋</button><button type="button" onClick={() => pan(1)} aria-label="向較晚日期平移">→</button></div>
+      <div className="kline-date-range"><label>起<input aria-label="K 棒起始日期" type="date" min={candles[0].date} max={candles.at(-1)?.date} value={draftStart} onChange={event => setDraftStart(event.target.value)} /></label><span>至</span><label>迄<input aria-label="K 棒結束日期" type="date" min={candles[0].date} max={candles.at(-1)?.date} value={draftEnd} onChange={event => setDraftEnd(event.target.value)} /></label><button type="button" onClick={applyDates}>套用</button></div>
+    </div>
+    <div className="kline-window-status" role="status">{sample[0].date} 至 {sample.at(-1)?.date} · {sample.length} 根日線{viewMode === "events" ? " · 交易事件焦點" : ""}</div>
+    {rangeError && <p className="kline-range-error" role="alert">{rangeError}</p>}
+    <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label="日線 K 棒圖" onWheel={handleWheel} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={releasePointer} onPointerCancel={releasePointer} onMouseLeave={() => { setActiveHint(null); setDragState(null); }}>
       <path className="kline-grid" d={`M0,${height * .25}H${width} M0,${height * .5}H${width} M0,${height * .75}H${width}`} />
       {allReferenceLines.filter(line => Number.isFinite(line.price) && line.price > 0).map(line => <g key={line.id} role="button" tabIndex={0} aria-label={`${line.label}，價格 ${formatNumber(line.price)}`} onMouseEnter={() => showLine(line)} onFocus={() => showLine(line)} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); showLine(line); } }}><line x1={0} x2={width} y1={y(line.price)} y2={y(line.price)} className={`kline-reference-line ${line.kind}`} style={{ stroke: referenceColor[line.kind] }} /><rect x={width - 106} y={y(line.price) - 11} width={100} height={19} rx={4} className="kline-reference-label-bg" /><text x={width - 11} y={y(line.price) + 2} textAnchor="end" className="kline-reference-label" fill={referenceColor[line.kind]}>{line.label} {formatNumber(line.price)}</text></g>)}
       {sample.map((point, index) => {
-        const up = point.close >= point.open!; const x = index * xStep + xStep / 2;
-        const bodyTop = y(Math.max(point.open!, point.close)); const bodyBottom = y(Math.min(point.open!, point.close)); const dayMarkers = markerByDate[point.date] ?? [];
-        return <g key={point.date}><line x1={x} x2={x} y1={y(point.high!)} y2={y(point.low!)} className={up ? "candle-up" : "candle-down"} /><rect x={x - Math.max(1.1, xStep * .3)} y={bodyTop} width={Math.max(2.2, xStep * .6)} height={Math.max(1.3, bodyBottom - bodyTop)} className={up ? "candle-up" : "candle-down"} />
-          {dayMarkers.map((marker, markerIndex) => { const markerY = marker.kind === "exit" ? y(point.low!) + 8 + markerIndex * 9 : y(point.high!) - 8 - markerIndex * 9; return <g key={marker.id} role="button" tabIndex={0} aria-label={`${marker.date}，${marker.label}`} onMouseEnter={() => showMarker(marker, x, markerY)} onFocus={() => showMarker(marker, x, markerY)} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); showMarker(marker, x, markerY); } }} className={`kline-event-marker ${marker.kind}`}><circle cx={x} cy={markerY} r={Math.max(4.4, xStep * .34)} fill={markerColor[marker.kind]} stroke="#fffdfa" strokeWidth="1.7" /><text x={x} y={markerY + 2.6} textAnchor="middle" className="kline-event-icon">{markerIcon[marker.kind]}</text></g>; })}</g>;
+        const up = point.close >= point.open!;
+        const x = index * xStep + xStep / 2;
+        const bodyTop = y(Math.max(point.open!, point.close));
+        const bodyBottom = y(Math.min(point.open!, point.close));
+        const dayMarkers = markerByDate[point.date] ?? [];
+        return <g key={point.date}><line x1={x} x2={x} y1={y(point.high!)} y2={y(point.low!)} className={up ? "candle-up" : "candle-down"} /><rect x={x - Math.max(1.1, xStep * .3)} y={bodyTop} width={Math.max(2.2, xStep * .6)} height={Math.max(1.3, bodyBottom - bodyTop)} className={up ? "candle-up" : "candle-down"} />{dayMarkers.map((marker, markerIndex) => { const markerY = marker.kind === "exit" ? y(point.low!) + 8 + markerIndex * 9 : y(point.high!) - 8 - markerIndex * 9; return <g key={marker.id} role="button" tabIndex={0} aria-label={`${marker.date}，${marker.label}`} onMouseEnter={() => showMarker(marker, x, markerY)} onFocus={() => showMarker(marker, x, markerY)} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); showMarker(marker, x, markerY); } }} className={`kline-event-marker ${marker.kind}`}><circle cx={x} cy={markerY} r={Math.max(4.4, xStep * .34)} fill={markerColor[marker.kind]} stroke="#fffdfa" strokeWidth="1.7" /><text x={x} y={markerY + 2.6} textAnchor="middle" className="kline-event-icon">{markerIcon[marker.kind]}</text></g>; })}</g>;
       })}
     </svg>
-    {activeHint && <div role="tooltip" className="kline-tooltip" style={{ left: `${Math.min(88, Math.max(8, activeHint.x / width * 100))}%`, top: `${Math.min(77, Math.max(8, activeHint.y / height * 100))}%` }}>
-      {activeHint.type === "marker" ? <><p className="kline-tooltip-title"><i style={{ background: markerColor[activeHint.item.kind] }} />{activeHint.item.label}</p><dl><div><dt>成交日</dt><dd>{activeHint.item.executionDate ?? activeHint.item.date}</dd></div>{activeHint.item.signalDate && <div><dt>訊號日</dt><dd>{activeHint.item.signalDate}</dd></div>}{activeHint.item.price !== null && activeHint.item.price !== undefined && <div><dt>成交價</dt><dd>{formatNumber(activeHint.item.price)}</dd></div>}{activeHint.item.quantity !== null && activeHint.item.quantity !== undefined && <div><dt>股數</dt><dd>{formatNumber(activeHint.item.quantity)}</dd></div>}{activeHint.item.amount !== null && activeHint.item.amount !== undefined && <div><dt>金額</dt><dd>{formatNumber(activeHint.item.amount)}</dd></div>}</dl>{activeHint.item.detail && <p className="kline-tooltip-detail">{activeHint.item.detail}</p>}</> : <><p className="kline-tooltip-title"><i style={{ background: referenceColor[activeHint.item.kind] }} />{activeHint.item.label}</p><dl><div><dt>參考價格</dt><dd>{formatNumber(activeHint.item.price)}</dd></div></dl><p className="kline-tooltip-detail">{activeHint.item.detail}</p></>}
-    </div>}
-    <div className="kline-caption"><span>{sample[0].date}</span><strong>{viewMode === "events" ? "日線 OHLC · 交易事件焦點" : `日線 OHLC · 最近 ${sample.length} 根`}</strong><span>{sample.at(-1)?.date}</span></div>
+    {activeHint && <div role="tooltip" className="kline-tooltip" style={{ left: `${Math.min(88, Math.max(8, activeHint.x / width * 100))}%`, top: `${Math.min(77, Math.max(8, activeHint.y / height * 100))}%` }}>{activeHint.type === "marker" ? <><p className="kline-tooltip-title"><i style={{ background: markerColor[activeHint.item.kind] }} />{activeHint.item.label}</p><dl><div><dt>成交日</dt><dd>{activeHint.item.executionDate ?? activeHint.item.date}</dd></div>{activeHint.item.signalDate && <div><dt>訊號日</dt><dd>{activeHint.item.signalDate}</dd></div>}{activeHint.item.price !== null && activeHint.item.price !== undefined && <div><dt>成交價</dt><dd>{formatNumber(activeHint.item.price)}</dd></div>}{activeHint.item.quantity !== null && activeHint.item.quantity !== undefined && <div><dt>股數</dt><dd>{formatNumber(activeHint.item.quantity)}</dd></div>}{activeHint.item.amount !== null && activeHint.item.amount !== undefined && <div><dt>金額</dt><dd>{formatNumber(activeHint.item.amount)}</dd></div>}</dl>{activeHint.item.detail && <p className="kline-tooltip-detail">{activeHint.item.detail}</p>}</> : <><p className="kline-tooltip-title"><i style={{ background: referenceColor[activeHint.item.kind] }} />{activeHint.item.label}</p><dl><div><dt>參考價格</dt><dd>{formatNumber(activeHint.item.price)}</dd></div></dl><p className="kline-tooltip-detail">{activeHint.item.detail}</p></>}</div>}
+    <div className="kline-caption"><span>{sample[0].date}</span><strong>日線 OHLC · {viewMode === "events" ? "交易事件焦點" : "可探索範圍"}</strong><span>{sample.at(-1)?.date}</span></div>
     {(interactiveMarkers.length > 0 || allReferenceLines.length > 0) && <div className="kline-marker-legend">{allReferenceLines.map(line => <button type="button" key={line.id} onMouseEnter={() => showLine(line)} onFocus={() => showLine(line)} aria-label={`顯示${line.label}提示`}><i style={{ background: referenceColor[line.kind] }} />{line.label} {formatNumber(line.price)}</button>)}{interactiveMarkers.slice(-5).map(marker => <span key={marker.id}><i style={{ background: markerColor[marker.kind] }} />{marker.date} · {marker.label}</span>)}</div>}
   </section>;
 }
