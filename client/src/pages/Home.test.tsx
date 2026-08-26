@@ -1,0 +1,150 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+
+const { useQueryMock } = vi.hoisted(() => ({ useQueryMock: vi.fn() }));
+
+vi.mock("@/lib/trpc", () => ({
+  trpc: {
+    simulation: {
+      preview: {
+        useQuery: useQueryMock,
+      },
+    },
+  },
+}));
+
+import Home from "./Home";
+
+const previewData = {
+  asset: { ticker: "AAPL", name: "Apple Inc.", quoteCurrency: "USD", exchangeName: "NMS" },
+  input: {},
+  returnBasisLabel: "價格報酬（不含股利再投資）",
+  simulation: {
+    resolvedPurchaseDate: "2010-01-04",
+    points: [
+      { date: "2010-01-04", value: 10000, returnPct: 0, drawdownPct: 0, close: 10, adjustedClose: 10, isHighWaterMark: true },
+      { date: "2010-01-05", value: 11000, returnPct: 0.1, drawdownPct: 0, close: 11, adjustedClose: 11, isHighWaterMark: true },
+      { date: "2010-01-06", value: 12000, returnPct: 0.2, drawdownPct: 0, close: 12, adjustedClose: 12, isHighWaterMark: true },
+    ],
+    metrics: {
+      sharesPurchased: 1000,
+      entryPrice: 10,
+      endingValue: 12000,
+      cumulativeReturn: 0.2,
+      annualizedReturn: 0.2,
+      maxDrawdown: -0.08,
+      maxDrawdownDate: "2010-01-05",
+      highWaterDate: "2010-01-06",
+      durationDays: 2,
+    },
+  },
+  benchmark: { ticker: "^GSPC", resolvedPurchaseDate: "2010-01-04", dataAsOf: "2010-01-06", cumulativeReturn: 0.04 },
+  benchmarkWarning: null,
+  corporateActions: [],
+  dataQuality: {
+    sourceName: "Test market source",
+    dataPulledAt: "2026-08-26T00:00:00.000Z",
+    coverageStart: "2010-01-04",
+    coverageEnd: "2010-01-06",
+    dataAsOf: "2010-01-06",
+    resolvedPurchaseDate: "2010-01-04",
+    alignmentRule: "輸入日為有效交易日",
+    missingObservationCount: 0,
+    longestGapDays: 1,
+    calculatorVersion: "test-v1",
+    rawSnapshotStatus: "test snapshot",
+  },
+  disclosures: {
+    historicalCounterfactual: true,
+    priceReturn: "價格報酬披露",
+    totalReturn: "總報酬披露",
+    splits: "拆股披露",
+    transactionCost: "成本披露",
+    tax: "稅務披露",
+    fx: "匯率披露",
+    gapHandling: "缺口披露",
+  },
+};
+
+function setMotionPreference(matches: boolean) {
+  Object.defineProperty(window, "matchMedia", {
+    writable: true,
+    value: vi.fn().mockImplementation(() => ({
+      matches,
+      media: "(prefers-reduced-motion: reduce)",
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  });
+}
+
+describe("Historical Investment Visualizer Home", () => {
+  beforeEach(() => {
+    setMotionPreference(false);
+    useQueryMock.mockImplementation((input: { returnBasis?: string }) => ({
+      data: input.returnBasis === "total_return"
+        ? {
+            ...previewData,
+            returnBasisLabel: "股利再投資總報酬代理（adjusted close）",
+            disclosures: { ...previewData.disclosures, priceReturn: "未選用", totalReturn: "總報酬披露：含 adjusted close 代理" },
+          }
+        : previewData,
+      isFetching: false,
+      error: null,
+    }));
+    class ResizeObserverMock {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", ResizeObserverMock);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("allows pausing playback and updates the current KPI when the timeline slider changes", async () => {
+    render(<Home />);
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "暫停" })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "暫停" }));
+    expect(screen.getByRole("button", { name: "播放" })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("重播進度"), { target: { value: "1" } });
+    expect(screen.getByText("US$11,000")).toBeInTheDocument();
+    expect(screen.getByText(/10.0% · 2010年1月5日/)).toBeInTheDocument();
+  });
+
+  it("jumps to the final point when reduced motion is enabled", async () => {
+    render(<Home />);
+    fireEvent.click(screen.getByLabelText("降低動態效果"));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "播放" })).toBeInTheDocument());
+    expect(screen.getAllByText("US$12,000").length).toBeGreaterThan(0);
+    expect(screen.getByText(/20.0% · 2010年1月6日/)).toBeInTheDocument();
+  });
+
+  it("submits the selected total-return basis in the simulation query", async () => {
+    render(<Home />);
+    fireEvent.click(screen.getByLabelText(/股利再投資總報酬/));
+    fireEvent.click(screen.getByRole("button", { name: "開始重播歷史路徑" }));
+
+    await waitFor(() => expect(useQueryMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ returnBasis: "total_return" }),
+      expect.objectContaining({ enabled: true })
+    ));
+    await waitFor(() => {
+      expect(screen.getByText(/股利再投資總報酬代理（adjusted close）/)).toBeInTheDocument();
+      expect(screen.getByText("總報酬披露：含 adjusted close 代理")).toBeInTheDocument();
+    });
+  });
+});

@@ -1,33 +1,288 @@
-import { useAuth } from "@/_core/hooks/useAuth";
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { AlertCircle, ArrowDownRight, ArrowUpRight, Download, Pause, Play, RefreshCcw, ShieldCheck, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Loader2 } from "lucide-react";
-import { Streamdown } from 'streamdown';
+import { trpc } from "@/lib/trpc";
 
-/**
- * All content in this page are only for example, replace with your own feature implementation
- * When building pages, remember your instructions in Frontend Workflow, Frontend Best Practices, Design Guide and Common Pitfalls
- */
+type ReturnBasis = "price" | "total_return";
+
+type FormState = {
+  ticker: string;
+  purchaseDate: string;
+  initialAmount: number;
+  investmentCurrency: string;
+  returnBasis: ReturnBasis;
+  benchmarkTicker: string;
+  transactionCostBps: number;
+  allowFractionalShares: boolean;
+};
+
+const initialForm: FormState = {
+  ticker: "AAPL",
+  purchaseDate: "2010-01-04",
+  initialAmount: 10_000,
+  investmentCurrency: "USD",
+  returnBasis: "price",
+  benchmarkTicker: "^GSPC",
+  transactionCostBps: 0,
+  allowFractionalShares: true,
+};
+
+function formatCurrency(value: number, currency: string) {
+  return new Intl.NumberFormat("zh-TW", { style: "currency", currency, maximumFractionDigits: 0 }).format(value);
+}
+
+function formatPercent(value: number | null, digits = 1) {
+  if (value === null || !Number.isFinite(value)) return "N/A";
+  return new Intl.NumberFormat("zh-TW", { style: "percent", minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
+}
+
+function dateLabel(date: string) {
+  return new Intl.DateTimeFormat("zh-TW", { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`));
+}
+
+function compactNumber(value: number) {
+  return new Intl.NumberFormat("zh-TW", { notation: "compact", maximumFractionDigits: 1 }).format(value);
+}
+
+function escapeXml(value: string) {
+  return value.replace(/[<>&'\"]/g, character => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" })[character] ?? character);
+}
+
+type ShareCardData = {
+  asset: { ticker: string };
+  returnBasisLabel: string;
+  simulation: {
+    resolvedPurchaseDate: string;
+    points: Array<{ value: number }>;
+    metrics: { endingValue: number; cumulativeReturn: number };
+  };
+  dataQuality: { dataAsOf: string; sourceName: string; calculatorVersion: string };
+};
+
+function buildShareCardSvg(data: ShareCardData, form: FormState) {
+  const points = data.simulation.points;
+  const samples = Array.from({ length: Math.min(80, points.length) }, (_, index) => points[Math.floor(index * (points.length - 1) / Math.max(1, Math.min(80, points.length) - 1))]);
+  const values = samples.map(point => point.value);
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const scaled = samples.map((point, index) => {
+    const x = 80 + index * (920 / Math.max(1, samples.length - 1));
+    const y = 1000 - ((point.value - min) / Math.max(1, max - min)) * 370;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  const areaPath = `M80,1040 L${scaled.join(" L")} L1000,1040 Z`;
+  const title = `如果在 ${data.simulation.resolvedPurchaseDate} 買入 ${data.asset.ticker}`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920" viewBox="0 0 1080 1920">
+    <rect width="1080" height="1920" fill="#F6F0E7"/>
+    <rect x="54" y="54" width="972" height="1812" rx="48" fill="#FFFCF8" stroke="#D9D0C4" stroke-width="2"/>
+    <text x="100" y="150" font-family="Arial, sans-serif" font-size="28" fill="#6C6258" letter-spacing="3">HISTORICAL COUNTERFACTUAL</text>
+    <text x="100" y="226" font-family="Arial, sans-serif" font-size="58" font-weight="700" fill="#18201D">${escapeXml(title)}</text>
+    <text x="100" y="278" font-family="Arial, sans-serif" font-size="30" fill="#6C6258">${escapeXml(data.returnBasisLabel)}</text>
+    <text x="100" y="430" font-family="Arial, sans-serif" font-size="36" fill="#6C6258">期末價值</text>
+    <text x="100" y="520" font-family="Arial, sans-serif" font-size="80" font-weight="700" fill="#194B3C">${escapeXml(formatCurrency(data.simulation.metrics.endingValue, form.investmentCurrency))}</text>
+    <text x="100" y="590" font-family="Arial, sans-serif" font-size="38" fill="#194B3C">${escapeXml(formatPercent(data.simulation.metrics.cumulativeReturn))} 累積報酬</text>
+    <line x1="80" y1="1040" x2="1000" y2="1040" stroke="#D9D0C4" stroke-width="2"/>
+    <path d="${areaPath}" fill="#A8D5C0" opacity="0.72"/>
+    <polyline points="${scaled.join(" ")}" fill="none" stroke="#177A5E" stroke-width="11" stroke-linejoin="round" stroke-linecap="round"/>
+    <text x="100" y="1170" font-family="Arial, sans-serif" font-size="34" fill="#18201D">假設條件</text>
+    <text x="100" y="1230" font-family="Arial, sans-serif" font-size="29" fill="#6C6258">一次投入 ${escapeXml(formatCurrency(form.initialAmount, form.investmentCurrency))}・${escapeXml(form.allowFractionalShares ? "允許零股" : "整股向下取整")}</text>
+    <text x="100" y="1340" font-family="Arial, sans-serif" font-size="34" fill="#18201D">資料與方法</text>
+    <text x="100" y="1400" font-family="Arial, sans-serif" font-size="27" fill="#6C6258">資料截至 ${escapeXml(data.dataQuality.dataAsOf)} ・ ${escapeXml(data.dataQuality.sourceName)}</text>
+    <text x="100" y="1450" font-family="Arial, sans-serif" font-size="27" fill="#6C6258">計算版本 ${escapeXml(data.dataQuality.calculatorVersion)}</text>
+    <line x1="100" y1="1640" x2="980" y2="1640" stroke="#D9D0C4" stroke-width="2"/>
+    <text x="100" y="1725" font-family="Arial, sans-serif" font-size="31" font-weight="700" fill="#9B3A36">歷史反事實模擬</text>
+    <text x="100" y="1784" font-family="Arial, sans-serif" font-size="30" font-weight="700" fill="#9B3A36">過去績效不代表未來</text>
+  </svg>`;
+}
+
 export default function Home() {
-  // The useAuth hook provides authentication state.
-  // To implement login/logout, call logout(), or start login from an event
-  // handler: onClick={() => startLogin()} (imported from "@/const"). Never call
-  // startLogin() during render (no href={startLogin()}) — it mints a one-time
-  // nonce cookie and must run only at the moment of navigation.
-  let { user, loading, error, isAuthenticated, logout } = useAuth();
+  const [form, setForm] = useState<FormState>(initialForm);
+  const [submittedForm, setSubmittedForm] = useState<FormState | null>(null);
+  const [playhead, setPlayhead] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const preview = trpc.simulation.preview.useQuery(submittedForm ?? initialForm, { enabled: submittedForm !== null, retry: false, staleTime: 0 });
+  const data = preview.data;
 
-  // If theme is switchable in App.tsx, we can implement theme toggling like this:
-  // const { theme, toggleTheme } = useTheme();
+  useEffect(() => {
+    const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const updatePreference = () => setReducedMotion(mediaQuery.matches);
+    updatePreference();
+    mediaQuery.addEventListener("change", updatePreference);
+    return () => mediaQuery.removeEventListener("change", updatePreference);
+  }, []);
+
+  const maxPlayhead = Math.max(0, (data?.simulation.points.length ?? 1) - 1);
+  useEffect(() => {
+    if (!data) return;
+    setPlayhead(reducedMotion ? maxPlayhead : 0);
+    setIsPlaying(!reducedMotion);
+  }, [data, maxPlayhead, reducedMotion]);
+
+  useEffect(() => {
+    if (!isPlaying || reducedMotion || maxPlayhead === 0) return;
+    const timer = window.setInterval(() => {
+      setPlayhead(current => {
+        if (current >= maxPlayhead) {
+          setIsPlaying(false);
+          return maxPlayhead;
+        }
+        return Math.min(maxPlayhead, current + Math.max(1, Math.ceil(maxPlayhead / 180)));
+      });
+    }, 70);
+    return () => window.clearInterval(timer);
+  }, [isPlaying, reducedMotion, maxPlayhead]);
+
+  const visiblePoints = useMemo(() => data?.simulation.points.slice(0, playhead + 1) ?? [], [data, playhead]);
+  const activePoint = visiblePoints.at(-1) ?? data?.simulation.points[0];
+  const currency = data?.asset.quoteCurrency ?? form.investmentCurrency;
+
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault();
+    setSubmittedForm({ ...form, ticker: form.ticker.trim().toUpperCase(), benchmarkTicker: form.benchmarkTicker.trim().toUpperCase() });
+  };
+
+  const downloadShareCard = () => {
+    if (!data) return;
+    const blob = new Blob([buildShareCardSvg(data, submittedForm ?? form)], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${data.asset.ticker}-${data.simulation.resolvedPurchaseDate}-historical-counterfactual.svg`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <main>
-        {/* Example: lucide-react for icons */}
-        <Loader2 className="animate-spin" />
-        Example Page
-        {/* Example: Streamdown for markdown rendering */}
-        <Streamdown>Any **markdown** content</Streamdown>
-        <Button variant="default">Example Button</Button>
-      </main>
-    </div>
+    <main className="app-shell">
+      <section className="hero-strip">
+        <div>
+          <p className="eyebrow"><Sparkles size={15} /> Historical Investment Visualizer</p>
+          <h1>把「如果當年買入」<br />變成可檢查的歷史路徑。</h1>
+        </div>
+        <div className="hero-note"><ShieldCheck size={20} /><span>每個結果都是<strong>歷史反事實模擬</strong>；不是投資建議或預測。</span></div>
+      </section>
+
+      <section className="workspace">
+        <aside className="scenario-panel" aria-label="模擬情境設定">
+          <div className="panel-heading">
+            <p className="section-kicker">01 / 情境</p>
+            <h2>設定一個可重現的假設</h2>
+            <p>我們不會補造資料。遇到停牌、缺口、幣別不一致或無效日期，會直接說明原因。</p>
+          </div>
+          <form onSubmit={submit} className="scenario-form">
+            <label>
+              <span>股票代號</span>
+              <input value={form.ticker} onChange={event => setForm({ ...form, ticker: event.target.value })} placeholder="例如 AAPL、GOOGL、0700.HK" required />
+            </label>
+            <div className="form-grid">
+              <label>
+                <span>買入日期</span>
+                <input type="date" value={form.purchaseDate} onChange={event => setForm({ ...form, purchaseDate: event.target.value })} required />
+              </label>
+              <label>
+                <span>投入幣別</span>
+                <select value={form.investmentCurrency} onChange={event => setForm({ ...form, investmentCurrency: event.target.value })}>
+                  <option value="USD">USD</option>
+                  <option value="HKD">HKD</option>
+                  <option value="TWD">TWD</option>
+                  <option value="EUR">EUR</option>
+                  <option value="JPY">JPY</option>
+                </select>
+              </label>
+            </div>
+            <label>
+              <span>一次投入金額</span>
+              <input type="number" min="1" step="1" value={form.initialAmount} onChange={event => setForm({ ...form, initialAmount: Number(event.target.value) })} required />
+            </label>
+            <label>
+              <span>持有規則</span>
+              <select disabled value="until_data_end"><option value="until_data_end">買入後持有至資料截止日</option></select>
+              <small>第一版不假設中途賣出、加碼或停損；這些規則會改變反事實命題，必須另行明確定義。</small>
+            </label>
+            <fieldset className="basis-fieldset">
+              <legend>報酬基準</legend>
+              <label className="radio-line"><input type="radio" checked={form.returnBasis === "price"} onChange={() => setForm({ ...form, returnBasis: "price" })} /> <span><strong>價格報酬</strong><small>不將股利再投資。</small></span></label>
+              <label className="radio-line"><input type="radio" checked={form.returnBasis === "total_return"} onChange={() => setForm({ ...form, returnBasis: "total_return" })} /> <span><strong>股利再投資總報酬</strong><small>以 adjusted close 作為代理。</small></span></label>
+            </fieldset>
+            <details className="advanced-options">
+              <summary>進階假設</summary>
+              <label><span>指定大盤基準</span><input value={form.benchmarkTicker} onChange={event => setForm({ ...form, benchmarkTicker: event.target.value })} placeholder="例如 ^GSPC" /></label>
+              <label><span>一次性交易成本（bps）</span><input type="number" min="0" max="10000" value={form.transactionCostBps} onChange={event => setForm({ ...form, transactionCostBps: Number(event.target.value) })} /></label>
+              <label className="check-line"><input type="checkbox" checked={form.allowFractionalShares} onChange={event => setForm({ ...form, allowFractionalShares: event.target.checked })} /> 允許零股反事實假設</label>
+            </details>
+            <Button type="submit" className="primary-action" disabled={preview.isFetching}>{preview.isFetching ? <RefreshCcw className="spin" size={17} /> : "開始重播歷史路徑"}</Button>
+          </form>
+        </aside>
+
+        <section className="results-panel" aria-live="polite">
+          {!data && !preview.isFetching && !preview.error && (
+            <div className="empty-state"><div className="empty-orbit" /><p className="section-kicker">02 / 路徑</p><h2>設定條件後，<br />讓時間自己展開。</h2><p>我們會以實際可取得的歷史資料建立路徑、標記交易日對齊與公司行動。</p></div>
+          )}
+          {preview.isFetching && <div className="loading-state"><RefreshCcw className="spin" size={24} /><p>正在取得可驗證的歷史資料與公司行動…</p></div>}
+          {preview.error && <div className="error-state"><AlertCircle size={23} /><div><strong>這個情境目前無法可信重現</strong><p>{preview.error.message}</p></div></div>}
+          {data && activePoint && (
+            <>
+              <div className="result-heading">
+                <div><p className="section-kicker">02 / 路徑</p><h2>{data.asset.name}</h2><p>{data.asset.ticker} · {data.asset.exchangeName} · {data.returnBasisLabel}</p></div>
+                <span className="counterfactual-badge">歷史反事實模擬</span>
+              </div>
+              <div className="kpi-grid">
+                <div className="primary-kpi"><span>當前重播價值</span><strong>{formatCurrency(activePoint.value, currency)}</strong><em className={activePoint.returnPct >= 0 ? "positive" : "negative"}>{activePoint.returnPct >= 0 ? <ArrowUpRight size={16} /> : <ArrowDownRight size={16} />}{formatPercent(activePoint.returnPct)} · {dateLabel(activePoint.date)}</em></div>
+                <div><span>最終價值</span><strong>{formatCurrency(data.simulation.metrics.endingValue, currency)}</strong><small>截至 {data.dataQuality.dataAsOf}</small></div>
+                <div><span>最大回撤</span><strong className="negative">{formatPercent(data.simulation.metrics.maxDrawdown)}</strong><small>{dateLabel(data.simulation.metrics.maxDrawdownDate)}</small></div>
+                <div><span>年化報酬</span><strong>{formatPercent(data.simulation.metrics.annualizedReturn)}</strong><small>{data.simulation.metrics.durationDays.toLocaleString()} 日持有期</small></div>
+              </div>
+              <div className="chart-card">
+                <div className="chart-header"><div><span>資產價值時間軸</span><small>{data.simulation.resolvedPurchaseDate} → {data.dataQuality.dataAsOf}</small></div><span>{form.returnBasis === "price" ? "Price return" : "Total return proxy"}</span></div>
+                <div className="chart-frame">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={visiblePoints} margin={{ top: 18, right: 12, left: 2, bottom: 0 }}>
+                      <defs><linearGradient id="asset-area" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#247A5A" stopOpacity={0.38} /><stop offset="100%" stopColor="#247A5A" stopOpacity={0.02} /></linearGradient></defs>
+                      <CartesianGrid vertical={false} stroke="#E4DDD3" strokeDasharray="4 5" />
+                      <XAxis dataKey="date" tickFormatter={value => String(value).slice(0, 4)} minTickGap={52} axisLine={false} tickLine={false} tick={{ fill: "#7F7469", fontSize: 11 }} />
+                      <YAxis tickFormatter={compactNumber} width={44} axisLine={false} tickLine={false} tick={{ fill: "#7F7469", fontSize: 11 }} />
+                      <Tooltip formatter={(value: number) => [formatCurrency(value, currency), "資產價值"]} labelFormatter={value => dateLabel(String(value))} contentStyle={{ borderRadius: 12, border: "1px solid #DDD4C8", boxShadow: "0 12px 28px rgba(42, 35, 26, 0.12)" }} />
+                      <Area type="monotone" dataKey="value" stroke="#177A5E" strokeWidth={2.6} fill="url(#asset-area)" isAnimationActive={false} />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+                <div className="playback-controls">
+                  <button type="button" className="play-button" onClick={() => setIsPlaying(current => !current)} disabled={reducedMotion}>{isPlaying ? <Pause size={15} /> : <Play size={15} />}<span>{isPlaying ? "暫停" : "播放"}</span></button>
+                  <input aria-label="重播進度" type="range" min="0" max={maxPlayhead} value={playhead} onChange={event => { setIsPlaying(false); setPlayhead(Number(event.target.value)); }} />
+                  <label className="motion-toggle"><input type="checkbox" checked={reducedMotion} onChange={event => setReducedMotion(event.target.checked)} />降低動態效果</label>
+                </div>
+              </div>
+              <div className="event-grid">
+                <section><p className="section-kicker">關鍵時點</p><div className="event-list"><div><span>最高水位</span><strong>{dateLabel(data.simulation.metrics.highWaterDate)}</strong></div><div><span>最大回撤谷底</span><strong>{dateLabel(data.simulation.metrics.maxDrawdownDate)}</strong></div><div><span>假設股數（拆股正規化單位）</span><strong>{data.simulation.metrics.sharesPurchased.toLocaleString("zh-TW", { maximumFractionDigits: 4 })}</strong></div></div></section>
+                <section><p className="section-kicker">公司行動</p>{data.corporateActions.length ? <div className="action-pills">{data.corporateActions.slice(0, 8).map(action => <span key={`${action.type}-${action.date}`}>{action.date} · {action.label}</span>)}</div> : <p className="muted-copy">所選持有期未收到可用的股利或拆股事件。</p>}</section>
+                <section><p className="section-kicker">相對基準</p>{data.benchmark ? <div className="benchmark-result"><strong>{data.benchmark.ticker}</strong><span>{formatPercent(data.benchmark.cumulativeReturn)} 累積報酬</span><small>與資產採用相同日期範圍與回報基準。</small></div> : <p className="muted-copy">{data.benchmarkWarning ?? "沒有指定基準；單一資產結果不代表市場表現。"}</p>}</section>
+              </div>
+              <details className="transparency-panel" open>
+                <summary><span><ShieldCheck size={18} />資料品質與重現資訊</span><span>公開假設與限制</span></summary>
+                <div className="transparency-body">
+                  <div className="quality-grid"><div><span>資料來源</span><strong>{data.dataQuality.sourceName}</strong></div><div><span>拉取時間</span><strong>{new Date(data.dataQuality.dataPulledAt).toLocaleString("zh-TW")}</strong></div><div><span>交易日對齊</span><strong>{data.dataQuality.alignmentRule}</strong></div><div><span>計算版本</span><strong>{data.dataQuality.calculatorVersion}</strong></div><div><span>資料覆蓋</span><strong>{data.dataQuality.coverageStart} → {data.dataQuality.coverageEnd}</strong></div><div><span>缺失／最大日期差距</span><strong>{data.dataQuality.missingObservationCount} 筆／{data.dataQuality.longestGapDays} 日</strong></div></div>
+                  <div className="disclosure-list">{Object.entries(data.disclosures).map(([key, value]) => <div key={key}><span>{key === "historicalCounterfactual" ? "結果性質" : key}</span><p>{key === "historicalCounterfactual" ? "所有數字均為歷史反事實模擬。" : value}</p></div>)}</div>
+                </div>
+              </details>
+              <section className="share-card">
+                <div className="share-copy"><p className="section-kicker">03 / 分享故事卡</p><h3>一張保留前提的社群快照。</h3><p>直式故事卡會帶入當前資料時間、來源、計算版本與固定免責聲明，避免終值脫離原始條件流傳。</p><Button type="button" onClick={downloadShareCard} className="download-card"><Download size={16} />下載 SVG 故事卡</Button></div>
+                <div className="story-card-preview"><p>HISTORICAL COUNTERFACTUAL</p><h4>如果在 {data.simulation.resolvedPurchaseDate}<br />買入 {data.asset.ticker}</h4><strong>{formatCurrency(data.simulation.metrics.endingValue, currency)}</strong><span>{formatPercent(data.simulation.metrics.cumulativeReturn)} 累積報酬</span><div className="story-sparkline"><svg viewBox="0 0 260 80" preserveAspectRatio="none"><polyline points={data.simulation.points.filter((_, index) => index % Math.max(1, Math.floor(data.simulation.points.length / 35)) === 0).map((point, index, array) => { const values = array.map(item => item.value); const min = Math.min(...values); const max = Math.max(...values); return `${index * (260 / Math.max(1, array.length - 1))},${70 - ((point.value - min) / Math.max(1, max - min)) * 55}`; }).join(" ")} fill="none" stroke="#C4F0D8" strokeWidth="2.5" /></svg></div><small>資料截至 {data.dataQuality.dataAsOf} · {data.dataQuality.calculatorVersion}</small><b>歷史反事實模擬<br />過去績效不代表未來</b></div>
+              </section>
+            </>
+          )}
+        </section>
+      </section>
+      <footer>Historical Investment Visualizer · 本工具僅供研究與分析，不構成個人化財務建議。</footer>
+    </main>
   );
 }
