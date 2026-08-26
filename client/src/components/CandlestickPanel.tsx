@@ -18,10 +18,14 @@ const visibleBounds = (total: number, start: number, end: number) => {
 
 type ActiveHint = { type: "marker"; item: CandleMarker; x: number; y: number } | { type: "line"; item: CandleReferenceLine; x: number; y: number };
 type WindowRange = { start: number; end: number };
+type ChartBookmark = { id: string; name: string; scope: string; startDate: string; endDate: string; visibleCount: number; mode: "latest" | "events" | "custom"; createdAt: string };
+const bookmarkStoragePrefix = "historical-investment-visualizer:kline-bookmarks:";
 
-export function CandlestickPanel({ points, markers = [], referenceLines = [] }: { points: CandlePoint[]; markers?: CandleMarker[]; referenceLines?: CandleReferenceLine[] }) {
+export function CandlestickPanel({ points, markers = [], referenceLines = [], bookmarkScope }: { points: CandlePoint[]; markers?: CandleMarker[]; referenceLines?: CandleReferenceLine[]; bookmarkScope?: string }) {
   const candles = useMemo(() => points.filter(point => [point.open, point.high, point.low, point.close].every(value => typeof value === "number" && Number.isFinite(value))), [points]);
   const sourceKey = useMemo(() => candles.map(point => point.date).join("|"), [candles]);
+  const resolvedBookmarkScope = useMemo(() => bookmarkScope ?? `ohlc:${candles.map(point => `${point.date}:${point.close}`).join("|")}`, [bookmarkScope, candles]);
+  const bookmarkStorageKey = `${bookmarkStoragePrefix}${resolvedBookmarkScope}`;
   const defaultRange = useMemo<WindowRange>(() => ({ start: Math.max(0, candles.length - Math.min(160, candles.length)), end: candles.length }), [candles.length]);
   const [range, setRange] = useState<WindowRange>(defaultRange);
   const [activeHint, setActiveHint] = useState<ActiveHint | null>(null);
@@ -32,6 +36,8 @@ export function CandlestickPanel({ points, markers = [], referenceLines = [] }: 
   const [rangeError, setRangeError] = useState("");
   const [dragState, setDragState] = useState<{ pointerId: number; x: number; range: WindowRange } | null>(null);
   const [touchState, setTouchState] = useState<{ kind: "pan"; x: number; range: WindowRange } | { kind: "pinch"; distance: number; range: WindowRange } | null>(null);
+  const [bookmarkName, setBookmarkName] = useState("");
+  const [bookmarks, setBookmarks] = useState<ChartBookmark[]>([]);
 
   useEffect(() => {
     setRange(defaultRange);
@@ -52,6 +58,16 @@ export function CandlestickPanel({ points, markers = [], referenceLines = [] }: 
     setDraftStart(candles[range.start]?.date ?? "");
     setDraftEnd(candles[Math.max(range.start, range.end - 1)]?.date ?? "");
   }, [candles, range]);
+
+  useEffect(() => {
+    if (typeof window.localStorage === "undefined") return;
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(bookmarkStorageKey) ?? "[]");
+      setBookmarks(Array.isArray(parsed) ? parsed.filter((item): item is ChartBookmark => item?.scope === resolvedBookmarkScope && typeof item?.name === "string" && typeof item?.startDate === "string" && typeof item?.endDate === "string" && Number.isInteger(item?.visibleCount) && item.visibleCount >= 2) : []);
+    } catch {
+      setBookmarks([]);
+    }
+  }, [bookmarkStorageKey, resolvedBookmarkScope]);
 
   if (candles.length < 2) return <div className="kline-unavailable">此資料來源未回傳完整 OHLC，系統不會以收盤價猜補 K 棒。</div>;
 
@@ -102,6 +118,43 @@ export function CandlestickPanel({ points, markers = [], referenceLines = [] }: 
       return;
     }
     applyRange({ start, end }, "custom");
+  };
+  const persistBookmarks = (next: ChartBookmark[]) => {
+    try {
+      window.localStorage.setItem(bookmarkStorageKey, JSON.stringify(next));
+      setBookmarks(next);
+      return true;
+    } catch {
+      setRangeError("瀏覽器目前無法儲存圖表視角書籤。圖表仍可正常探索。");
+      return false;
+    }
+  };
+  const saveBookmark = () => {
+    const name = bookmarkName.trim().slice(0, 32);
+    if (!name) {
+      setRangeError("請先輸入書籤名稱。");
+      return;
+    }
+    const bookmark: ChartBookmark = { id: `${Date.now()}-${name}`, name, scope: resolvedBookmarkScope, startDate: candles[range.start]?.date ?? "", endDate: candles[Math.max(range.start, range.end - 1)]?.date ?? "", visibleCount: range.end - range.start, mode: viewMode, createdAt: new Date().toISOString() };
+    const exists = bookmarks.some(item => item.name === name);
+    const next = [bookmark, ...bookmarks.filter(item => item.name !== name)].slice(0, 12);
+    if (persistBookmarks(next)) {
+      setRangeError(exists ? `已覆寫「${name}」視角。` : `已儲存「${name}」視角。`);
+      setBookmarkName("");
+    }
+  };
+  const applyBookmark = (bookmark: ChartBookmark) => {
+    const start = candles.findIndex(point => point.date >= bookmark.startDate);
+    const end = start < 0 ? -1 : Math.min(candles.length, start + bookmark.visibleCount);
+    if (start < 0 || end < 0 || start >= end - 1) {
+      setRangeError(`無法將「${bookmark.name}」套用至目前資料集。`);
+      return;
+    }
+    applyRange({ start, end }, bookmark.mode);
+    setRangeError(`已套用「${bookmark.name}」視角。`);
+  };
+  const deleteBookmark = (bookmark: ChartBookmark) => {
+    if (persistBookmarks(bookmarks.filter(item => item.id !== bookmark.id))) setRangeError(`已刪除「${bookmark.name}」視角。`);
   };
   const focusEvents = () => {
     const candidateIndex = hiddenEventIndexes.at(-1) ?? markers.map(marker => candles.findIndex(point => point.date === marker.date)).filter(index => index >= 0).at(-1);
@@ -178,6 +231,10 @@ export function CandlestickPanel({ points, markers = [], referenceLines = [] }: 
       <div className="kline-presets" aria-label="快捷範圍"><button type="button" onClick={() => setPreset(22)}>1M</button><button type="button" onClick={() => setPreset(66)}>3M</button><button type="button" onClick={() => setPreset(252)}>1Y</button><button type="button" onClick={() => setPreset("all")}>全期間</button></div>
       <div className="kline-pan-zoom"><button type="button" onClick={() => pan(-1)} aria-label="向較早日期平移">←</button><button type="button" onClick={() => changeZoom("out")} aria-label="縮小 K 棒時間範圍">−</button><button type="button" onClick={() => changeZoom("in")} aria-label="放大 K 棒時間範圍">＋</button><button type="button" onClick={() => pan(1)} aria-label="向較晚日期平移">→</button></div>
       <div className="kline-date-range"><label>起<input aria-label="K 棒起始日期" type="date" min={candles[0].date} max={candles.at(-1)?.date} value={draftStart} onChange={event => setDraftStart(event.target.value)} /></label><span>至</span><label>迄<input aria-label="K 棒結束日期" type="date" min={candles[0].date} max={candles.at(-1)?.date} value={draftEnd} onChange={event => setDraftEnd(event.target.value)} /></label><button type="button" onClick={applyDates}>套用</button></div>
+    </div>
+    <div className="kline-bookmarks" aria-label="圖表視角書籤">
+      <div className="kline-bookmark-create"><label>視角書籤<input aria-label="視角書籤名稱" value={bookmarkName} maxLength={32} placeholder="例如：財報後整理" onChange={event => setBookmarkName(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); saveBookmark(); } }} /></label><button type="button" onClick={saveBookmark}>儲存視角</button></div>
+      {bookmarks.length ? <div className="kline-bookmark-list">{bookmarks.map(bookmark => <div key={bookmark.id}><button type="button" className="kline-bookmark-apply" onClick={() => applyBookmark(bookmark)} aria-label={`套用視角 ${bookmark.name}`}><strong>{bookmark.name}</strong><small>{bookmark.startDate} 至 {bookmark.endDate} · {bookmark.visibleCount} 根</small></button><button type="button" className="kline-bookmark-delete" onClick={() => deleteBookmark(bookmark)} aria-label={`刪除視角 ${bookmark.name}`}>刪除</button></div>)}</div> : <p className="kline-bookmark-empty">尚未儲存視角；書籤只保留此資料集的畫面偏好。</p>}
     </div>
     <div className="kline-window-status" role="status">{sample[0].date} 至 {sample.at(-1)?.date} · {sample.length} 根日線{viewMode === "events" ? " · 交易事件焦點" : ""}</div>
     {rangeError && <p className="kline-range-error" role="alert">{rangeError}</p>}

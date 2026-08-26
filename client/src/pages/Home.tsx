@@ -276,7 +276,7 @@ export default function Home() {
               <div className="chart-card">
                 <div className="chart-header"><div><span>{chartMode === "value" ? "資產價值時間軸" : "日線 K 棒與歷史價格"}</span><small>{data.simulation.resolvedPurchaseDate} → {data.dataQuality.dataAsOf}</small></div><div className="chart-mode-toggle"><button type="button" className={chartMode === "value" ? "active" : ""} onClick={() => setChartMode("value")}>淨值</button><button type="button" className={chartMode === "candles" ? "active" : ""} onClick={() => setChartMode("candles")}>K 棒</button></div></div>
                 <div className="chart-frame">
-                  {chartMode === "candles" ? <CandlestickPanel points={visiblePoints} markers={data.corporateActions.map(action => ({ date: action.date, label: action.label, kind: "corporate_action" as const }))} /> : <ResponsiveContainer width="100%" height="100%">
+                  {chartMode === "candles" ? <CandlestickPanel points={visiblePoints} markers={data.corporateActions.map(action => ({ date: action.date, label: action.label, kind: "corporate_action" as const }))} bookmarkScope={`simulation:${data.asset.ticker}:${data.simulation.resolvedPurchaseDate}:${data.dataQuality.dataAsOf}`} /> : <ResponsiveContainer width="100%" height="100%">
                     <AreaChart data={visiblePoints} margin={{ top: 18, right: 12, left: 2, bottom: 0 }}>
                       <defs><linearGradient id="asset-area" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#247A5A" stopOpacity={0.38} /><stop offset="100%" stopColor="#247A5A" stopOpacity={0.02} /></linearGradient></defs>
                       <CartesianGrid vertical={false} stroke="#E4DDD3" strokeDasharray="4 5" />

@@ -10,6 +10,7 @@ const points = Array.from({ length: 190 }, (_, index) => ({ date: `D${String(ind
 describe("CandlestickPanel", () => {
   beforeEach(() => {
     Object.defineProperty(window, "matchMedia", { writable: true, value: vi.fn().mockImplementation(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })) });
+    window.localStorage.clear();
   });
   afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
@@ -68,5 +69,37 @@ describe("CandlestickPanel", () => {
     expect(screen.getByRole("tooltip")).toHaveTextContent(touchMarker.signalDate);
     expect(screen.getByRole("tooltip")).toHaveTextContent(touchMarker.executionDate);
     expect(screen.getByRole("tooltip")).toHaveTextContent("301");
+  });
+
+  it("stores, restores, overwrites, scopes, and deletes named chart viewpoints without changing OHLC data", () => {
+    const datedPoints = Array.from({ length: 300 }, (_, index) => {
+      const date = new Date(Date.UTC(2020, 0, index + 1)).toISOString().slice(0, 10);
+      return { date, open: 100 + index, high: 103 + index, low: 97 + index, close: 101 + index };
+    });
+    const first = render(<CandlestickPanel points={datedPoints} bookmarkScope="advisor:AAPL:price" />);
+    fireEvent.click(screen.getByRole("button", { name: "1M" }));
+    fireEvent.change(screen.getByLabelText("視角書籤名稱"), { target: { value: "財報後整理" } });
+    fireEvent.click(screen.getByRole("button", { name: "儲存視角" }));
+    expect(screen.getByRole("button", { name: "套用視角 財報後整理" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("22 根日線");
+    const storedBookmarks = JSON.parse(window.localStorage.getItem("historical-investment-visualizer:kline-bookmarks:advisor:AAPL:price") ?? "[]");
+    expect(storedBookmarks[0]?.visibleCount).toBe(22);
+    fireEvent.click(screen.getByRole("button", { name: "全期間" }));
+    expect(screen.getByRole("status")).toHaveTextContent("300 根日線");
+    fireEvent.click(screen.getByRole("button", { name: "套用視角 財報後整理" }));
+    expect(screen.getByRole("status")).toHaveTextContent("22 根日線");
+    fireEvent.change(screen.getByLabelText("視角書籤名稱"), { target: { value: "財報後整理" } });
+    fireEvent.click(screen.getByRole("button", { name: "儲存視角" }));
+    expect(screen.getAllByRole("button", { name: "套用視角 財報後整理" })).toHaveLength(1);
+    first.unmount();
+    const second = render(<CandlestickPanel points={datedPoints} bookmarkScope="advisor:AAPL:price" />);
+    expect(screen.getByRole("button", { name: "套用視角 財報後整理" })).toBeInTheDocument();
+    second.unmount();
+    const isolated = render(<CandlestickPanel points={datedPoints} bookmarkScope="advisor:MSFT:price" />);
+    expect(screen.queryByRole("button", { name: "套用視角 財報後整理" })).not.toBeInTheDocument();
+    isolated.unmount();
+    render(<CandlestickPanel points={datedPoints} bookmarkScope="advisor:AAPL:price" />);
+    fireEvent.click(screen.getByRole("button", { name: "刪除視角 財報後整理" }));
+    expect(screen.queryByRole("button", { name: "套用視角 財報後整理" })).not.toBeInTheDocument();
   });
 });
