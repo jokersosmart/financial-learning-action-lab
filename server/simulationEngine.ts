@@ -17,7 +17,7 @@ type YahooChartResult = {
   };
 };
 
-type NormalizedChart = {
+export type NormalizedChart = {
   ticker: string;
   name: string;
   currency: string;
@@ -78,7 +78,7 @@ function normalizeChart(payload: unknown, requestedTicker: string): NormalizedCh
   };
 }
 
-async function loadChart(ticker: string, startDate: string) {
+export async function loadChart(ticker: string, startDate: string) {
   try {
     const period1 = Math.floor(Date.parse(`${startDate}T00:00:00Z`) / 1000);
     const period2 = Math.floor(Date.now() / 1000);

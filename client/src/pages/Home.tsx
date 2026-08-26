@@ -8,9 +8,10 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { AlertCircle, ArrowDownRight, ArrowUpRight, Download, Pause, Play, RefreshCcw, ShieldCheck, Sparkles } from "lucide-react";
+import { AlertCircle, ArrowDownRight, ArrowUpRight, BarChart3, Download, Pause, Play, RefreshCcw, ShieldCheck, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { trpc } from "@/lib/trpc";
+import { Link } from "wouter";
 
 type ReturnBasis = "price" | "total_return";
 
@@ -102,6 +103,20 @@ function buildShareCardSvg(data: ShareCardData, form: FormState) {
     <text x="100" y="1725" font-family="Arial, sans-serif" font-size="31" font-weight="700" fill="#9B3A36">歷史反事實模擬</text>
     <text x="100" y="1784" font-family="Arial, sans-serif" font-size="30" font-weight="700" fill="#9B3A36">過去績效不代表未來</text>
   </svg>`;
+}
+
+function DemoTimeline() {
+  return <div className="demo-timeline" aria-label="動畫效果示意">
+    <div className="demo-label"><span>ANIMATION PREVIEW</span><strong>互動效果示意</strong><small>非市場資料／非績效</small></div>
+    <svg viewBox="0 0 540 230" role="img" aria-label="資產路徑逐步揭露動畫示意">
+      <defs><linearGradient id="demo-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#7FBFA4" stopOpacity=".62" /><stop offset="100%" stopColor="#7FBFA4" stopOpacity=".03" /></linearGradient></defs>
+      <path className="demo-grid" d="M22 42H518M22 102H518M22 162H518" />
+      <path className="demo-area" d="M24 188 L24 164 C55 156 72 171 99 147 S140 122 165 133 S205 111 235 94 S274 113 304 80 S346 102 380 65 S426 87 458 41 S495 68 518 29 L518 188 Z" />
+      <path className="demo-line" pathLength="1" d="M24 164 C55 156 72 171 99 147 S140 122 165 133 S205 111 235 94 S274 113 304 80 S346 102 380 65 S426 87 458 41 S495 68 518 29" />
+      <circle className="demo-dot" cx="518" cy="29" r="5" />
+    </svg>
+    <div className="demo-caption"><span>點擊重播後</span><strong>路徑、KPI 與事件會同步展開</strong></div>
+  </div>;
 }
 
 export default function Home() {
@@ -226,7 +241,7 @@ export default function Home() {
 
         <section className="results-panel" aria-live="polite">
           {!data && !preview.isFetching && !preview.error && (
-            <div className="empty-state"><div className="empty-orbit" /><p className="section-kicker">02 / 路徑</p><h2>設定條件後，<br />讓時間自己展開。</h2><p>我們會以實際可取得的歷史資料建立路徑、標記交易日對齊與公司行動。</p></div>
+            <div className="empty-state"><div className="empty-orbit" /><p className="section-kicker">02 / 路徑</p><h2>設定條件後，<br />讓時間自己展開。</h2><p>下方先以不含市場數據的動畫示意說明互動效果；提交情境後，才會用可驗證的歷史日線重播路徑。</p><DemoTimeline /><Link href="/strategy" className="strategy-link"><BarChart3 size={16} />需要選股、策略與回測？前往策略工作台</Link></div>
           )}
           {preview.isFetching && <div className="loading-state"><RefreshCcw className="spin" size={24} /><p>正在取得可驗證的歷史資料與公司行動…</p></div>}
           {preview.error && <div className="error-state"><AlertCircle size={23} /><div><strong>這個情境目前無法可信重現</strong><p>{preview.error.message}</p></div></div>}

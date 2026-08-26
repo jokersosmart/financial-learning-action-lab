@@ -112,6 +112,15 @@ describe("Historical Investment Visualizer Home", () => {
     vi.unstubAllGlobals();
   });
 
+  it("shows a clearly labeled non-market animation preview before a scenario is submitted", () => {
+    useQueryMock.mockReturnValueOnce({ data: undefined, isFetching: false, error: null });
+    render(<Home />);
+
+    expect(screen.getByText("非市場資料／非績效")).toBeInTheDocument();
+    expect(screen.getByText("ANIMATION PREVIEW")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /需要選股、策略與回測/ })).toHaveAttribute("href", "/strategy");
+  });
+
   it("allows pausing playback and updates the current KPI when the timeline slider changes", async () => {
     render(<Home />);
 

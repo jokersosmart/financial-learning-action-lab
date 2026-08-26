@@ -4,6 +4,7 @@ import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, router } from "./_core/trpc";
 import { createSimulationPreview } from "./simulationEngine";
+import { createStrategyPreview } from "./strategyEngine";
 
 const simulationInputSchema = z.object({
   ticker: z.string().trim().min(1).max(16).transform(value => value.toUpperCase()),
@@ -15,6 +16,21 @@ const simulationInputSchema = z.object({
   transactionCostBps: z.number().finite().min(0).max(10_000),
   allowFractionalShares: z.boolean(),
 });
+
+const strategyInputSchema = z.object({
+  universeTickers: z.array(z.string().trim().min(1).max(16).transform(value => value.toUpperCase())).min(1).max(5),
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  initialAmount: z.number().finite().positive().max(1_000_000_000),
+  investmentCurrency: z.string().trim().length(3).transform(value => value.toUpperCase()),
+  returnBasis: z.enum(["price", "total_return"]),
+  benchmarkTicker: z.string().trim().min(1).max(16).transform(value => value.toUpperCase()),
+  momentumLookback: z.number().int().min(20).max(252),
+  shortMaWindow: z.number().int().min(5).max(120),
+  longMaWindow: z.number().int().min(20).max(252),
+  rebalanceFrequency: z.enum(["monthly", "quarterly"]),
+  exitRule: z.enum(["short_ma", "rebalance_only"]),
+  transactionCostBps: z.number().finite().min(0).max(500),
+}).refine(input => input.shortMaWindow < input.longMaWindow, { message: "短期均線必須小於長期均線。", path: ["shortMaWindow"] });
 
 function translateSimulationError(error: unknown) {
   const message = error instanceof Error ? error.message : "UNKNOWN";
@@ -45,6 +61,16 @@ export const appRouter = router({
         return await createSimulationPreview(input);
       } catch (error) {
         console.error("[simulation.preview] request failed", { input, error });
+        throw translateSimulationError(error);
+      }
+    }),
+  }),
+  strategy: router({
+    preview: publicProcedure.input(strategyInputSchema).query(async ({ input }) => {
+      try {
+        return await createStrategyPreview(input);
+      } catch (error) {
+        console.error("[strategy.preview] request failed", { input, error });
         throw translateSimulationError(error);
       }
     }),
