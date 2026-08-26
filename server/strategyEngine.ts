@@ -47,6 +47,7 @@ export async function createStrategyPreview(input: StrategyInput) {
     input,
     universe,
     strategy,
+    chartSeries: Object.fromEntries(Object.entries(seriesByTicker).map(([ticker, points]) => [ticker, points.filter(point => point.date >= strategy.resolvedStartDate && point.date <= strategy.dataAsOf)])),
     benchmark,
     benchmarkWarning,
     dataQuality: {

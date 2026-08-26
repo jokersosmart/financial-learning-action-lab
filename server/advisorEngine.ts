@@ -30,6 +30,7 @@ export async function createAdvisorPreview(input: AdvisorStrategyInput) {
       historicalBacktest: true,
       capitalProfile: `資金用途：${input.profile.capitalPurpose}；期限：${input.profile.holdingHorizon}；最大可承受回撤：${Math.round(input.profile.maxTolerableDrawdownPct * 100)}%；每筆風險預算：${Math.round(input.profile.riskPerTradePct * 100)}%。這些是使用者設定，不是系統適合度判斷。`,
       exitOrder: `出場優先順序：${input.exitPriority.join(" → ")}。同日多個條件成立時只執行第一個滿足的規則。`,
+      addOn: input.addOnThresholdPct === null ? "未啟用加碼。" : `加碼規則：前一交易日收盤低於目前平均成本 ${Math.round(input.addOnThresholdPct * 100)}%，最多 ${input.addOnMaxCount} 次、每次 ${input.addOnAmount}、冷卻 ${input.addOnCooldownTradingDays} 個交易日；加碼新增本金會獨立列示。`,
       execution: "日線回測以訊號日 t-1 的已知收盤資料判定，於 t 日收盤價成交；未納入跳空、滑價、流動性與委託失敗。",
       stops: "固定止損、止盈、移動停利與時間停損是歷史日線條件，不保證真實市場可在門檻價格成交。",
       priceBasis: input.returnBasis === "total_return" ? "使用 adjusted close 作為股利再投資總報酬代理；稅務與部分企業行動未完整重建。" : "使用供應商日收盤價作為價格報酬；不含股利再投入。",

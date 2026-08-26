@@ -74,12 +74,16 @@ const advisorInputSchema = z.object({
   entryRule: z.enum(["immediate", "drawdown", "sma_cross"]),
   entryWindow: z.number().int().min(5).max(252),
   entryThresholdPct: z.number().finite().min(0.01).max(0.95),
+  addOnThresholdPct: z.number().finite().min(0.01).max(0.95).nullable(),
+  addOnMaxCount: z.number().int().min(0).max(20),
+  addOnCooldownTradingDays: z.number().int().min(0).max(252),
+  addOnAmount: z.number().finite().min(0).max(1_000_000_000),
   fixedStopLossPct: z.number().finite().min(0.01).max(0.95).nullable(),
   fixedTakeProfitPct: z.number().finite().min(0.01).max(10).nullable(),
   trailingStopPct: z.number().finite().min(0.01).max(0.95).nullable(),
   maxHoldingTradingDays: z.number().int().min(1).max(2520).nullable(),
   exitPriority: z.array(z.enum(["stop_loss", "trailing_stop", "take_profit", "time_stop"])).min(1).max(4),
-}).refine(input => new Set(input.exitPriority).size === input.exitPriority.length, { message: "出場優先順序不得重複。", path: ["exitPriority"] });
+}).refine(input => new Set(input.exitPriority).size === input.exitPriority.length, { message: "出場優先順序不得重複。", path: ["exitPriority"] }).refine(input => input.profile.capitalBudget >= input.initialAmount, { message: "資金總預算不得小於首筆投入。", path: ["profile", "capitalBudget"] });
 
 function translateSimulationError(error: unknown) {
   const message = error instanceof Error ? error.message : "UNKNOWN";

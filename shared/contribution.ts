@@ -49,6 +49,10 @@ export type ContributionPoint = {
   drawdownPct: number;
   price: number;
   adjustedClose?: number;
+  open?: number;
+  high?: number;
+  low?: number;
+  volume?: number;
   contributionCount: number;
 };
 
@@ -262,7 +266,7 @@ export function calculateContributionPlan(sourcePoints: MarketPoint[], input: Co
       maxDrawdown = drawdownPct;
       maxDrawdownDate = point.date;
     }
-    resultPoints.push({ date: point.date, value, contributedCapital: totalContributions, profitLoss: value - totalContributions, profitLossPct: totalContributions > 0 ? value / totalContributions - 1 : 0, drawdownPct, price: point.close, adjustedClose: point.adjustedClose, contributionCount: batches.length });
+    resultPoints.push({ date: point.date, value, contributedCapital: totalContributions, profitLoss: value - totalContributions, profitLossPct: totalContributions > 0 ? value / totalContributions - 1 : 0, drawdownPct, price: point.close, adjustedClose: point.adjustedClose, open: point.open, high: point.high, low: point.low, volume: point.volume, contributionCount: batches.length });
   }
   const finalPoint = resultPoints.at(-1);
   if (!finalPoint || totalContributions <= 0) throw new Error("INSUFFICIENT_CAPITAL");

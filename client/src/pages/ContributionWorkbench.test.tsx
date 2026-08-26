@@ -2,7 +2,7 @@
 import "@testing-library/jest-dom/vitest";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 const { useQueryMock } = vi.hoisted(() => ({ useQueryMock: vi.fn() }));
 vi.mock("@/lib/trpc", () => ({ trpc: { contribution: { preview: { useQuery: useQueryMock } } } }));
@@ -10,7 +10,7 @@ import ContributionWorkbench from "./ContributionWorkbench";
 
 const result = {
   asset: { ticker: "AAPL", name: "Apple Inc.", quoteCurrency: "USD" }, returnBasisLabel: "價格報酬（不含股利再投資）",
-  plan: { resolvedStartDate: "2020-01-02", dataAsOf: "2020-02-02", points: [{ date: "2020-01-02", value: 1000, contributedCapital: 1000 }, { date: "2020-02-02", value: 1700, contributedCapital: 1500 }], batches: [{ executionDate: "2020-01-02", source: "initial", profitLossPct: .2, triggerLabel: "首筆投入", plannedAmount: 1000, signalDate: null }], skippedSchedules: [], metrics: { endingValue: 1700, profitLoss: 200, profitLossPct: .13, totalContributions: 1500, executedContributionCount: 2, profitableBatchCount: 1, losingBatchCount: 1, profitableBatchRatio: .5, moneyWeightedAnnualReturn: .1, maxDrawdown: -.1 } },
+  plan: { resolvedStartDate: "2020-01-02", dataAsOf: "2020-02-02", points: [{ date: "2020-01-02", value: 1000, contributedCapital: 1000, price: 100, open: 98, high: 103, low: 96 }, { date: "2020-02-02", value: 1700, contributedCapital: 1500, price: 110, open: 101, high: 112, low: 99 }], batches: [{ executionDate: "2020-01-02", source: "initial", profitLossPct: .2, triggerLabel: "首筆投入", plannedAmount: 1000, signalDate: null }], skippedSchedules: [], metrics: { endingValue: 1700, profitLoss: 200, profitLossPct: .13, totalContributions: 1500, executedContributionCount: 2, profitableBatchCount: 1, losingBatchCount: 1, profitableBatchRatio: .5, moneyWeightedAnnualReturn: .1, maxDrawdown: -.1 } },
   comparison: { continuousContributionEndingValue: 1700, noAdditionalContributionEndingValue: 1200, additionalCapital: 500 }, dataQuality: { sourceName: "test", alignmentRule: "next day", calculatorVersion: "v1" }, disclosures: { historicalContributionPlan: true, comparison: "test" },
 };
 
@@ -34,5 +34,12 @@ describe("ContributionWorkbench", () => {
     expect(screen.getByText("持續投入期末價值")).toBeInTheDocument();
     expect(screen.getByText(/只首筆投入：US\$1,200/)).toBeInTheDocument();
     expect(screen.getByText("資產價值與累積投入")).toBeInTheDocument();
+  });
+  it("switches to the OHLC candle layer and keeps contribution markers traceable", () => {
+    useQueryMock.mockReturnValue({ data: result, isFetching: false, error: null });
+    render(<ContributionWorkbench />);
+    fireEvent.click(screen.getByRole("button", { name: "K 棒" }));
+    expect(screen.getByText("日線 K 棒與投入標記")).toBeInTheDocument();
+    expect(screen.getAllByText(/2020-01-02 · 首筆投入/)).toHaveLength(2);
   });
 });
