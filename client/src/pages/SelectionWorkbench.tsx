@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { ArrowLeft, ArrowRight, Bot, Filter, Info, Lightbulb, ListFilter, RotateCcw, ShieldAlert, Sparkles, WandSparkles } from "lucide-react";
+import { ArrowLeft, ArrowRight, Bot, Check, Filter, Info, Lightbulb, ListFilter, RotateCcw, ShieldAlert, Sparkles, WandSparkles } from "lucide-react";
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -93,7 +93,7 @@ function DemoCandidateReasonTooltip({ candidate, filters }: { candidate: Selecti
     <TooltipContent side="left" sideOffset={9} className="candidate-reason-tooltip">
       <strong>{candidate.ticker} 的條件理由</strong>
       <ul>
-        {reasons.map(reason => <li key={reason.label} className={reason.passed ? "met" : "not-met"}><span>{reason.label}</span><b>{reason.passed ? "符合" : "未符合"}</b><small><em className={reason.passed ? "value-met" : "value-not-met"}>{reason.value}</em><i> · {reason.threshold}</i></small></li>)}
+        {reasons.map(reason => <li key={reason.label} className={reason.passed ? "met" : "not-met"}><span>{reason.label}</span><b>{reason.passed ? "符合" : "未符合"}</b><small><em className={reason.passed ? "value-met" : "value-not-met"}>{reason.passed && <Check aria-hidden="true" size={12} strokeWidth={3} />}{reason.value}</em><i> · {reason.threshold}</i></small></li>)}
       </ul>
       <p>以上均為合成示範數值，僅用來說明規則判定。</p>
     </TooltipContent>

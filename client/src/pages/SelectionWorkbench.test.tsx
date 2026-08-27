@@ -3,6 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { TOOLTIP_COLLISION_PADDING } from "@/components/ui/tooltip";
 
 class ResizeObserverMock {
   observe() {}
@@ -93,6 +94,8 @@ describe("guided selection workbench", () => {
     expect(screen.getAllByText(/60 日動能/).length).toBeGreaterThan(1);
     expect(screen.getAllByText("符合").length).toBeGreaterThan(0);
     expect(document.querySelectorAll(".value-met").length).toBeGreaterThan(0);
+    expect(document.querySelectorAll(".value-met svg[aria-hidden='true']").length).toBeGreaterThan(0);
+    expect(TOOLTIP_COLLISION_PADDING).toBe(12);
     expect(screen.getAllByText(/僅用來說明規則判定/).length).toBeGreaterThan(0);
   });
 
