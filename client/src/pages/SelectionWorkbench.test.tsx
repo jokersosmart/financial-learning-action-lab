@@ -24,7 +24,7 @@ vi.mock("@/lib/trpc", () => ({
   },
 }));
 
-import SelectionWorkbench, { buildDemoSelectionCsv, buildDemoSparklineSeries, DEMO_TOOLTIP_DELAY_MS } from "./SelectionWorkbench";
+import SelectionWorkbench, { buildDemoComparisonReportSvg, buildDemoSelectionCsv, buildDemoSparklineSeries, DEMO_TOOLTIP_DELAY_MS } from "./SelectionWorkbench";
 
 const candidateData = {
   dataAsOf: "2026-08-20",
@@ -147,6 +147,10 @@ describe("guided selection workbench", () => {
     fireEvent.dragEnd(cards[0]!);
     fireEvent.click(screen.getByRole("button", { name: "一鍵清空" }));
     expect(screen.queryByRole("region", { name: "示範候選比較卡" })).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("比較清單已清空");
+    fireEvent.click(screen.getByRole("button", { name: "復原" }));
+    expect(screen.getByRole("region", { name: "示範候選比較卡" })).toHaveTextContent("自訂高亮：示範價格");
+    expect(screen.getByRole("region", { name: "合成示範 示範價格 長條圖" })).toBeInTheDocument();
     expect(screen.getByText("可互動示範已載入")).toBeInTheDocument();
   });
 
@@ -214,6 +218,14 @@ describe("guided selection workbench", () => {
     expect(csv).toContain("最小 60 日動能（%）\",\"10");
     expect(csv).toContain("\"AAPL\",\"Apple Inc.\"");
     expect(csv).toContain("\"true\"");
+  });
+
+  it("builds a deterministic PNG/PDF report source with the current synthetic highlight and warning", () => {
+    const svg = buildDemoComparisonReportSvg({ market: "us", candidates: candidateData.candidates as never, highlight: "price" });
+    expect(svg).toContain("合成示範候選比較");
+    expect(svg).toContain("自訂高亮：示範價格");
+    expect(svg).toContain("合成示範資料／非市場資料／非績效");
+    expect(svg).toContain("Apple Inc.");
   });
 
   it("does not hand off a self-selected ticker that conflicts with the selected market", () => {
