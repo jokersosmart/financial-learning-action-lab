@@ -16,11 +16,18 @@ function TooltipProvider({
   );
 }
 
+interface TooltipProps extends React.ComponentProps<typeof TooltipPrimitive.Root> {
+  delayDuration?: number;
+  skipDelayDuration?: number;
+}
+
 function Tooltip({
+  delayDuration,
+  skipDelayDuration,
   ...props
-}: React.ComponentProps<typeof TooltipPrimitive.Root>) {
+}: TooltipProps) {
   return (
-    <TooltipProvider>
+    <TooltipProvider delayDuration={delayDuration} skipDelayDuration={skipDelayDuration}>
       <TooltipPrimitive.Root data-slot="tooltip" {...props} />
     </TooltipProvider>
   );

@@ -23,7 +23,7 @@ vi.mock("@/lib/trpc", () => ({
   },
 }));
 
-import SelectionWorkbench, { buildDemoSelectionCsv } from "./SelectionWorkbench";
+import SelectionWorkbench, { buildDemoSelectionCsv, DEMO_TOOLTIP_DELAY_MS } from "./SelectionWorkbench";
 
 const candidateData = {
   dataAsOf: "2026-08-20",
@@ -87,6 +87,7 @@ describe("guided selection workbench", () => {
 
   it("explains each demo candidate's pass or fail reasons in a focusable tooltip", async () => {
     render(<SelectionWorkbench />);
+    expect(DEMO_TOOLTIP_DELAY_MS).toBe(240);
     fireEvent.focus(screen.getByRole("button", { name: /查看 SIM-US-A 的篩選理由/ }));
     await waitFor(() => expect(screen.getAllByText("SIM-US-A 的條件理由").length).toBeGreaterThan(0));
     expect(screen.getAllByText(/60 日動能/).length).toBeGreaterThan(1);

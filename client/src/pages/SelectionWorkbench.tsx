@@ -16,6 +16,8 @@ const instrumentOptions: Array<{ value: SelectionInstrument; label: string; note
   { value: "futures", label: "單純期貨", note: "需合約乘數、保證金與到期／展期資料。" },
 ];
 
+export const DEMO_TOOLTIP_DELAY_MS = 240;
+
 const DEMO_CANDIDATES: Record<SelectionMarket, SelectionCandidate[]> = {
   us: [
     { ticker: "SIM-US-A", name: "示範候選 Alpha（非市場資料）", quoteCurrency: "示範 USD", market: "us", lastDate: "示範時間點", lastClose: 124.8, momentum60d: 0.168, aboveLongMa: true, averageVolume20d: 2_480_000, passed: true, reasons: [], dataWarning: "可互動示範資料，不是即時、延遲或歷史市場報價。" },
@@ -82,7 +84,7 @@ function DemoCandidateReasonTooltip({ candidate, filters }: { candidate: Selecti
     { label: "20 日平均量", value: Math.round(averageVolume).toLocaleString(), threshold: `門檻 ${Math.round(filters.minAverageVolume).toLocaleString()}`, passed: averageVolume >= filters.minAverageVolume },
   ];
 
-  return <Tooltip>
+  return <Tooltip delayDuration={DEMO_TOOLTIP_DELAY_MS} skipDelayDuration={0}>
     <TooltipTrigger asChild>
       <button type="button" className="candidate-reason-trigger" aria-label={`查看 ${candidate.ticker} 的篩選理由`} onClick={event => event.preventDefault()}>
         <Info size={13} />
