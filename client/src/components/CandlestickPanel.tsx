@@ -42,6 +42,9 @@ export function CandlestickPanel({ points, markers = [], referenceLines = [], bo
   const [bookmarkName, setBookmarkName] = useState("");
   const [bookmarks, setBookmarks] = useState<ChartBookmark[]>([]);
   const [strategyEventSort, setStrategyEventSort] = useState<StrategyEventSort>("time");
+  const [isFocusMode, setIsFocusMode] = useState(false);
+  const [isReplaying, setIsReplaying] = useState(false);
+  const [animationVersion, setAnimationVersion] = useState(0);
   const strategyEventBookmarks = useMemo<StrategyEventBookmark[]>(() => {
     const names: Partial<Record<CandleMarkerKind, string>> = { entry: "入場", add_on: "加碼", exit: "出場" };
     const ordered = markers.map((marker, index) => ({ marker, index, executionDate: marker.executionDate ?? marker.date, eventIndex: candles.findIndex(point => point.date === (marker.executionDate ?? marker.date)) })).filter(item => item.eventIndex >= 0).sort((left, right) => left.eventIndex - right.eventIndex);
@@ -95,7 +98,15 @@ export function CandlestickPanel({ points, markers = [], referenceLines = [], bo
     setRange(defaultRange);
     setViewMode("latest");
     setActiveHint(null);
+    setIsFocusMode(false);
+    setIsReplaying(false);
   }, [sourceKey, defaultRange.start, defaultRange.end]);
+
+  useEffect(() => {
+    if (!isReplaying) return;
+    const timer = window.setTimeout(() => setIsReplaying(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, [isReplaying]);
 
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
@@ -301,9 +312,15 @@ export function CandlestickPanel({ points, markers = [], referenceLines = [], bo
     }
   };
   const releaseTouch = () => setTouchState(null);
+  const replayCandles = () => {
+    if (reducedMotion) return;
+    setAnimationVersion(version => version + 1);
+    setIsReplaying(true);
+  };
 
-  return <section className={`kline-frame ${reducedMotion ? "reduced-motion" : ""} ${dragState || touchState ? "is-panning" : ""}`} aria-label="日線 K 棒、交易事件與風險價格線">
-    <div className="kline-toolbar"><div className="kline-instruction">滾輪縮放、拖曳平移或雙擊重設；手機可雙指縮放、單指平移。也可用日期、按鈕與鍵盤探索不同時間段。</div>{markers.length > 0 && <button type="button" className="kline-event-focus" onClick={focusEvents}>交易事件焦點</button>}</div>
+  return <section className={`kline-frame ${reducedMotion ? "reduced-motion" : ""} ${dragState || touchState ? "is-panning" : ""} ${isFocusMode ? "is-focus-mode" : ""} ${isReplaying ? "is-replaying" : ""}`} aria-label="日線 K 棒、交易事件與風險價格線">
+    <div className="kline-toolbar"><div className="kline-instruction"><strong>K 棒閱讀區</strong><span>滾輪縮放、拖曳平移或雙擊重設；手機可雙指縮放、單指平移。</span></div><div className="kline-toolbar-actions"><button type="button" className="kline-replay" onClick={replayCandles} disabled={reducedMotion} aria-label="播放 K 棒演繹">{isReplaying ? "K 棒演繹中…" : "播放 K 棒演繹"}</button><button type="button" className="kline-focus-mode" onClick={() => setIsFocusMode(value => !value)} aria-pressed={isFocusMode}>{isFocusMode ? "結束專注閱讀" : "放大 K 棒"}</button>{markers.length > 0 && <button type="button" className="kline-event-focus" onClick={focusEvents}>交易事件焦點</button>}</div></div>
+    <p className="kline-animation-note" aria-live="polite">{reducedMotion ? "已依裝置偏好停用動畫；仍可使用縮放、拖曳與事件提示。" : isReplaying ? "正依時間順序演繹目前可見 K 棒與事件標記。" : "想看動畫可按「播放 K 棒演繹」；放大 K 棒可專注閱讀圖形。"}</p>
     <div className="kline-navigator" aria-label="K 棒時間導航">
       <div className="kline-presets" aria-label="快捷範圍"><button type="button" onClick={() => setPreset(22)}>1M</button><button type="button" onClick={() => setPreset(66)}>3M</button><button type="button" onClick={() => setPreset(252)}>1Y</button><button type="button" onClick={() => setPreset("all")}>全期間</button></div>
       <div className="kline-pan-zoom"><button type="button" onClick={() => pan(-1)} aria-label="向較早日期平移">←</button><button type="button" onClick={() => changeZoom("out")} aria-label="縮小 K 棒時間範圍">−</button><button type="button" onClick={() => changeZoom("in")} aria-label="放大 K 棒時間範圍">＋</button><button type="button" onClick={() => pan(1)} aria-label="向較晚日期平移">→</button></div>
@@ -325,7 +342,7 @@ export function CandlestickPanel({ points, markers = [], referenceLines = [], bo
         const bodyTop = y(Math.max(point.open!, point.close));
         const bodyBottom = y(Math.min(point.open!, point.close));
         const dayMarkers = markerByDate[point.date] ?? [];
-        return <g key={point.date}><line x1={x} x2={x} y1={y(point.high!)} y2={y(point.low!)} className={up ? "candle-up" : "candle-down"} /><rect x={x - Math.max(1.1, xStep * .3)} y={bodyTop} width={Math.max(2.2, xStep * .6)} height={Math.max(1.3, bodyBottom - bodyTop)} className={up ? "candle-up" : "candle-down"} />{dayMarkers.map((marker, markerIndex) => { const markerY = marker.kind === "exit" ? y(point.low!) + 8 + markerIndex * 9 : y(point.high!) - 8 - markerIndex * 9; return <g key={marker.id} role="button" tabIndex={0} aria-label={`${marker.date}，${marker.label}`} onMouseEnter={() => showMarker(marker, x, markerY)} onFocus={() => showMarker(marker, x, markerY)} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); showMarker(marker, x, markerY); } }} className={`kline-event-marker ${marker.kind}`}><circle cx={x} cy={markerY} r={Math.max(4.4, xStep * .34)} fill={markerColor[marker.kind]} stroke="#fffdfa" strokeWidth="1.7" /><text x={x} y={markerY + 2.6} textAnchor="middle" className="kline-event-icon">{markerIcon[marker.kind]}</text></g>; })}</g>;
+        return <g key={`${point.date}-${animationVersion}`} className="kline-candle" style={isReplaying && !reducedMotion ? { animationDelay: `${Math.min(index * 10, 960)}ms` } : undefined}><line x1={x} x2={x} y1={y(point.high!)} y2={y(point.low!)} className={up ? "candle-up" : "candle-down"} /><rect x={x - Math.max(1.1, xStep * .3)} y={bodyTop} width={Math.max(2.2, xStep * .6)} height={Math.max(1.3, bodyBottom - bodyTop)} className={up ? "candle-up" : "candle-down"} />{dayMarkers.map((marker, markerIndex) => { const markerY = marker.kind === "exit" ? y(point.low!) + 8 + markerIndex * 9 : y(point.high!) - 8 - markerIndex * 9; return <g key={marker.id} role="button" tabIndex={0} aria-label={`${marker.date}，${marker.label}`} onMouseEnter={() => showMarker(marker, x, markerY)} onFocus={() => showMarker(marker, x, markerY)} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); showMarker(marker, x, markerY); } }} className={`kline-event-marker ${marker.kind}`}><circle cx={x} cy={markerY} r={Math.max(4.4, xStep * .34)} fill={markerColor[marker.kind]} stroke="#fffdfa" strokeWidth="1.7" /><text x={x} y={markerY + 2.6} textAnchor="middle" className="kline-event-icon">{markerIcon[marker.kind]}</text></g>; })}</g>;
       })}
     </svg>
     {activeHint && <div role="tooltip" className="kline-tooltip" style={{ left: `${Math.min(88, Math.max(8, activeHint.x / width * 100))}%`, top: `${Math.min(77, Math.max(8, activeHint.y / height * 100))}%` }}>{activeHint.type === "marker" ? <><p className="kline-tooltip-title"><i style={{ background: markerColor[activeHint.item.kind] }} />{activeHint.item.label}</p><dl><div><dt>成交日</dt><dd>{activeHint.item.executionDate ?? activeHint.item.date}</dd></div>{activeHint.item.signalDate && <div><dt>訊號日</dt><dd>{activeHint.item.signalDate}</dd></div>}{activeHint.item.price !== null && activeHint.item.price !== undefined && <div><dt>成交價</dt><dd>{formatNumber(activeHint.item.price)}</dd></div>}{activeHint.item.quantity !== null && activeHint.item.quantity !== undefined && <div><dt>股數</dt><dd>{formatNumber(activeHint.item.quantity)}</dd></div>}{activeHint.item.amount !== null && activeHint.item.amount !== undefined && <div><dt>金額</dt><dd>{formatNumber(activeHint.item.amount)}</dd></div>}</dl>{activeHint.item.detail && <p className="kline-tooltip-detail">{activeHint.item.detail}</p>}</> : <><p className="kline-tooltip-title"><i style={{ background: referenceColor[activeHint.item.kind] }} />{activeHint.item.label}</p><dl><div><dt>參考價格</dt><dd>{formatNumber(activeHint.item.price)}</dd></div></dl><p className="kline-tooltip-detail">{activeHint.item.detail}</p></>}</div>}

@@ -40,6 +40,18 @@ const initialForm: FormState = {
   allowFractionalShares: true,
 };
 
+const klinePreviewPoints = Array.from({ length: 44 }, (_, index) => {
+  const close = 104 + Math.sin(index / 3.6) * 7 + index * .32 + (index % 7 === 0 ? -4 : 0);
+  const open = close + Math.sin(index * 1.8) * 2.8;
+  return { date: new Date(Date.UTC(2024, 0, index + 2)).toISOString().slice(0, 10), open, high: Math.max(open, close) + 2.4, low: Math.min(open, close) - 2.1, close };
+});
+
+const klinePreviewMarkers = [
+  { id: "preview-entry", date: klinePreviewPoints[10]?.date ?? "", label: "示意買進", kind: "entry" as const, detail: "此標記僅示範 K 棒事件提示，不是市場交易或投資建議。" },
+  { id: "preview-add-on", date: klinePreviewPoints[22]?.date ?? "", label: "示意加碼", kind: "add_on" as const, detail: "此標記僅示範 K 棒事件提示，不是市場交易或投資建議。" },
+  { id: "preview-exit", date: klinePreviewPoints[35]?.date ?? "", label: "示意出場", kind: "exit" as const, detail: "此標記僅示範 K 棒事件提示，不是市場交易或投資建議。" },
+];
+
 const scenarioTour = [
   { title: "先載入可閱讀的假設", description: "範例以 AAPL、2010-01-04 與 10,000 USD 示範如何把反事實問題寫成可重現條件。", hint: "教學範例不是推薦標的或適合投入的金額。" },
   { title: "確認起點與金額", description: "代號決定資料路徑，日期決定觀察起點；本金只改變金額尺度，不會讓比例報酬變好。", hint: "系統會揭露非交易日的資料對齊方式，不會猜補價格。" },
@@ -319,7 +331,7 @@ export default function Home() {
 
         <section className="results-panel" aria-live="polite">
           {!data && !preview.isFetching && !preview.error && (
-            <div className="empty-state"><div className="empty-orbit" /><p className="section-kicker">02 / 路徑</p><h2>設定條件後，<br />讓時間自己展開。</h2><p>下方先以不含市場數據的動畫示意說明互動效果；提交情境後，才會用可驗證的歷史日線重播路徑。</p><DemoTimeline /><div className="research-links"><Link href="/knowledge" className="strategy-link"><BookOpenCheck size={16} />先讀中性理財知識錦囊</Link><Link href="/selection" className="strategy-link"><Sparkles size={16} />從市場、商品與篩選開始選股</Link><Link href="/strategy" className="strategy-link"><BarChart3 size={16} />選股、趨勢與策略回測</Link><Link href="/contributions" className="strategy-link"><CalendarClock size={16} />一次性、定期與事件投入</Link><Link href="/advisor" className="strategy-link"><ClipboardCheck size={16} />資金條件、止損與出場規則</Link></div></div>
+            <div className="empty-state"><div className="empty-orbit" /><p className="section-kicker">02 / 路徑</p><h2>設定條件後，<br />讓時間自己展開。</h2><p>下方先以不含市場數據的動畫示意說明互動效果；提交情境後，才會用可驗證的歷史日線重播路徑。</p><DemoTimeline /><section className="demo-kline-card" aria-label="合成 K 棒操作預覽"><div><p className="section-kicker">K 棒操作預覽</p><strong>先直接看清楚 K 棒與事件動畫</strong><small>此區為合成資料／非市場資料／非績效。按「播放 K 棒演繹」可觀看依序出現的 K 棒，按「放大 K 棒」可展開更大的閱讀區。</small></div><div className="chart-frame chart-frame-kline"><CandlestickPanel points={klinePreviewPoints} markers={klinePreviewMarkers} bookmarkScope="home:synthetic-kline-preview" /></div></section><div className="research-links"><Link href="/knowledge" className="strategy-link"><BookOpenCheck size={16} />先讀中性理財知識錦囊</Link><Link href="/selection" className="strategy-link"><Sparkles size={16} />從市場、商品與篩選開始選股</Link><Link href="/strategy" className="strategy-link"><BarChart3 size={16} />選股、趨勢與策略回測</Link><Link href="/contributions" className="strategy-link"><CalendarClock size={16} />一次性、定期與事件投入</Link><Link href="/advisor" className="strategy-link"><ClipboardCheck size={16} />資金條件、止損與出場規則</Link></div></div>
           )}
           {preview.isFetching && <div className="loading-state"><RefreshCcw className="spin" size={24} /><p>正在取得可驗證的歷史資料與公司行動…</p></div>}
           {preview.error && <div className="error-state"><AlertCircle size={23} /><div><strong>這個情境目前無法可信重現</strong><p>{preview.error.message}</p></div></div>}
@@ -337,7 +349,7 @@ export default function Home() {
               </div>
               <div className="chart-card">
                 <div className="chart-header"><div><span>{chartMode === "value" ? "資產價值時間軸" : "日線 K 棒與歷史價格"}</span><small>{data.simulation.resolvedPurchaseDate} → {data.dataQuality.dataAsOf}</small></div><div className="chart-mode-toggle"><button type="button" className={chartMode === "value" ? "active" : ""} onClick={() => setChartMode("value")}>淨值</button><button type="button" className={chartMode === "candles" ? "active" : ""} onClick={() => setChartMode("candles")}>K 棒</button></div></div>
-                <div className="chart-frame">
+                <div className={`chart-frame ${chartMode === "candles" ? "chart-frame-kline" : ""}`}>
                   {chartMode === "candles" ? <CandlestickPanel points={visiblePoints} markers={data.corporateActions.map(action => ({ date: action.date, label: action.label, kind: "corporate_action" as const }))} bookmarkScope={`simulation:${data.asset.ticker}:${data.simulation.resolvedPurchaseDate}:${data.dataQuality.dataAsOf}`} /> : <ResponsiveContainer width="100%" height="100%">
                     <AreaChart data={visiblePoints} margin={{ top: 18, right: 12, left: 2, bottom: 0 }}>
                       <defs><linearGradient id="asset-area" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#247A5A" stopOpacity={0.38} /><stop offset="100%" stopColor="#247A5A" stopOpacity={0.02} /></linearGradient></defs>

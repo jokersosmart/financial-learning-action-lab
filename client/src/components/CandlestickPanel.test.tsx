@@ -72,6 +72,24 @@ describe("CandlestickPanel", () => {
     expect(screen.getByRole("tooltip")).toHaveTextContent("301");
   });
 
+  it("offers a discoverable candle replay and focus-reading control when motion is allowed", () => {
+    Object.defineProperty(window, "matchMedia", { writable: true, value: vi.fn().mockImplementation(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })) });
+    render(<CandlestickPanel points={points} markers={[{ id: "animated-entry", date: "D170", label: "買進", kind: "entry" }]} />);
+
+    const panel = screen.getByLabelText("日線 K 棒、交易事件與風險價格線");
+    expect(screen.getByRole("button", { name: "播放 K 棒演繹" })).toBeEnabled();
+    expect(screen.getByText("想看動畫可按「播放 K 棒演繹」；放大 K 棒可專注閱讀圖形。")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "放大 K 棒" }));
+    expect(panel).toHaveClass("is-focus-mode");
+    expect(screen.getByRole("button", { name: "結束專注閱讀" })).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(screen.getByRole("button", { name: "播放 K 棒演繹" }));
+    expect(panel).toHaveClass("is-replaying");
+    expect(screen.getByRole("button", { name: "播放 K 棒演繹" })).toHaveTextContent("K 棒演繹中…");
+    expect(screen.getByText("正依時間順序演繹目前可見 K 棒與事件標記。")).toBeInTheDocument();
+  });
+
   it("stores, restores, overwrites, scopes, and deletes named chart viewpoints without changing OHLC data", () => {
     const datedPoints = Array.from({ length: 300 }, (_, index) => {
       const date = new Date(Date.UTC(2020, 0, index + 1)).toISOString().slice(0, 10);
