@@ -24,7 +24,7 @@ vi.mock("@/lib/trpc", () => ({
   },
 }));
 
-import SelectionWorkbench, { buildDemoComparisonReportSvg, buildDemoSelectionCsv, buildDemoSparklineSeries, DEMO_COMPARISON_UNDO_MS, DEMO_EXPORT_NOTE_LIMIT, DEMO_EXPORT_TITLE_LIMIT, DEMO_EXPORT_WATERMARK_LIMIT, DEMO_TOOLTIP_DELAY_MS, DEMO_WATERMARK_OPACITY_MAX, DEMO_WATERMARK_OPACITY_MIN, DEMO_WATERMARK_PREFERENCES_KEY, getDemoComparisonMeanDifference, getDemoSyntheticMarketBaselineDifference } from "./SelectionWorkbench";
+import SelectionWorkbench, { buildDemoComparisonReportSvg, buildDemoComparisonShareHash, buildDemoSelectionCsv, buildDemoSparklineSeries, DEMO_COMPARISON_UNDO_MS, DEMO_EXPORT_NOTE_LIMIT, DEMO_EXPORT_TITLE_LIMIT, DEMO_EXPORT_WATERMARK_LIMIT, DEMO_TOOLTIP_DELAY_MS, DEMO_WATERMARK_OPACITY_MAX, DEMO_WATERMARK_OPACITY_MIN, DEMO_WATERMARK_PREFERENCES_KEY, getDemoComparisonMeanDifference, getDemoSyntheticMarketBaselineDifference, parseDemoComparisonShareHash } from "./SelectionWorkbench";
 
 const candidateData = {
   dataAsOf: "2026-08-20",
@@ -38,11 +38,12 @@ const candidateData = {
 describe("guided selection workbench", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    window.history.replaceState({}, "", "/selection");
     mutationState.error = null;
     screenQueryMock.mockReturnValue({ data: candidateData, isFetching: false, error: null });
     assistMutateMock.mockResolvedValue({ market: "tw", instrument: "stock", explicitTickers: ["2330.TW"], unresolvedTerms: [], suggestedFilters: {}, clarification: "已僅保留明確代號。" });
   });
-  afterEach(() => { cleanup(); vi.clearAllMocks(); });
+  afterEach(() => { cleanup(); window.history.replaceState({}, "", "/selection"); vi.clearAllMocks(); });
 
   it("uses click-first market and instrument choices and blocks futures screening", () => {
     render(<SelectionWorkbench />);
@@ -280,6 +281,16 @@ describe("guided selection workbench", () => {
     expect(document.querySelector(".comparison-baseline-difference.below-baseline")).toHaveTextContent("低於目前比較平均值");
   });
 
+  it("switches comparison differences to a colour-vision-friendly palette without removing textual signs", async () => {
+    render(<SelectionWorkbench />);
+    fireEvent.focus(screen.getByRole("button", { name: /查看 SIM-US-A 的篩選理由/ }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "加入比較" }).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByRole("button", { name: "加入比較" })[0]!);
+    fireEvent.click(screen.getByLabelText("色盲友善差異色彩"));
+    expect(screen.getByRole("region", { name: /合成示範 .* 長條圖/ })).toHaveClass("is-color-vision-friendly");
+    expect(screen.getByText(/高於採藍色；低於採橙色/)).toBeInTheDocument();
+  });
+
   it("calculates a candidate's synthetic difference from the current comparison average without dividing by zero", () => {
     const difference = getDemoComparisonMeanDifference(candidateData.candidates[0] as never, candidateData.candidates as never, "price");
     expect(difference?.average).toBe(260);
@@ -334,6 +345,33 @@ describe("guided selection workbench", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "加入比較" })[0]!);
     await waitFor(() => expect(screen.getByLabelText("PDF 浮水印位置")).toHaveValue("bottom_right"));
     expect(screen.getByLabelText("PDF 浮水印透明度")).toHaveValue("29");
+  });
+
+  it("builds and parses a share hash that restores only legal synthetic comparison state", () => {
+    const hash = buildDemoComparisonShareHash({ version: 1, market: "tw", filters: { minMomentumPct: .04, requireAboveLongMa: true, minAverageVolume: 300_000, maxCandidates: 3 }, selectedTickers: ["SIM-TW-A"], comparedTickers: ["SIM-TW-A", "SIM-TW-B", "AAPL"], highlight: "momentum", baseline: "comparison_mean", colorVisionFriendly: true });
+    expect(parseDemoComparisonShareHash(hash)).toMatchObject({ market: "tw", comparedTickers: ["SIM-TW-A", "SIM-TW-B"], highlight: "momentum", colorVisionFriendly: true });
+    expect(parseDemoComparisonShareHash("#demo-comparison=%7B%22version%22%3A1%7D")).toBeNull();
+  });
+
+  it("generates a visible share link for the current synthetic comparison without a market-data request", async () => {
+    render(<SelectionWorkbench />);
+    fireEvent.focus(screen.getByRole("button", { name: /查看 SIM-US-A 的篩選理由/ }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "加入比較" }).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByRole("button", { name: "加入比較" })[0]!);
+    fireEvent.click(screen.getByRole("button", { name: "產生分享連結" }));
+    const shareInput = await screen.findByLabelText("可分享的合成示範連結");
+    expect((shareInput as HTMLInputElement).value).toContain("#demo-comparison=");
+    expect(parseDemoComparisonShareHash(new URL(String((shareInput as HTMLInputElement).value)).hash)).toMatchObject({ market: "us", comparedTickers: ["SIM-US-A"] });
+    expect(screenQueryMock.mock.calls.every(([, options]) => (options as { enabled: boolean }).enabled === false)).toBe(true);
+  });
+
+  it("restores a shared synthetic comparison from the URL hash without enabling a market query", async () => {
+    const hash = buildDemoComparisonShareHash({ version: 1, market: "us", filters: { minMomentumPct: 0, requireAboveLongMa: true, minAverageVolume: 0, maxCandidates: 5 }, selectedTickers: ["SIM-US-A", "SIM-US-B"], comparedTickers: ["SIM-US-A", "SIM-US-B"], highlight: "auto", baseline: "comparison_mean", colorVisionFriendly: false });
+    window.history.replaceState({}, "", `/selection${hash}`);
+    render(<SelectionWorkbench />);
+    await waitFor(() => expect(screen.getAllByRole("heading", { name: "並排比較 2/3" }).length).toBeGreaterThan(0));
+    expect(screen.getByRole("region", { name: /合成示範 .* 長條圖/ })).toBeInTheDocument();
+    expect(screenQueryMock.mock.calls.every(([, options]) => (options as { enabled: boolean }).enabled === false)).toBe(true);
   });
 
   it("does not hand off a self-selected ticker that conflicts with the selected market", () => {

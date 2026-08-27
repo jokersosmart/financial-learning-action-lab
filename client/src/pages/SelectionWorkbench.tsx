@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Bot, Check, ChevronLeft, ChevronRight, Download, Filter, GripVertical, Info, Lightbulb, ListFilter, RotateCcw, Scale, ShieldAlert, Sparkles, WandSparkles, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Bot, Check, ChevronLeft, ChevronRight, Download, Filter, GripVertical, Info, Lightbulb, Link2, ListFilter, RotateCcw, Scale, ShieldAlert, Sparkles, WandSparkles, X } from "lucide-react";
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -25,6 +25,7 @@ type ClearedDemoComparison = { tickers: string[]; highlight: DemoComparisonHighl
 type DemoComparisonExportFormat = "png" | "pdf";
 type DemoComparisonBaseline = "comparison_mean" | "synthetic_market";
 type DemoWatermarkPosition = "center" | "top_left" | "top_right" | "bottom_left" | "bottom_right";
+type DemoComparisonShareState = { version: 1; market: SelectionMarket; filters: SelectionFilters; selectedTickers: string[]; comparedTickers: string[]; highlight: DemoComparisonHighlight; baseline: DemoComparisonBaseline; colorVisionFriendly: boolean };
 
 const instrumentOptions: Array<{ value: SelectionInstrument; label: string; note: string }> = [
   { value: "stock", label: "單純股票", note: "可用日線篩選並帶入既有模擬與回測。" },
@@ -40,6 +41,7 @@ export const DEMO_EXPORT_WATERMARK_LIMIT = 36;
 export const DEMO_WATERMARK_OPACITY_MIN = 8;
 export const DEMO_WATERMARK_OPACITY_MAX = 32;
 export const DEMO_WATERMARK_PREFERENCES_KEY = "historical-investment.demo-comparison.watermark-preferences.v1";
+export const DEMO_COMPARISON_SHARE_HASH_KEY = "demo-comparison";
 
 function loadDemoWatermarkPreferences() {
   const defaults = { opacity: 13, position: "center" as DemoWatermarkPosition };
@@ -51,6 +53,17 @@ function loadDemoWatermarkPreferences() {
   } catch {
     return defaults;
   }
+}
+
+function isSelectionMarket(value: unknown): value is SelectionMarket {
+  return value === "us" || value === "tw" || value === "hk";
+}
+
+function parseSharedDemoFilters(value: unknown): SelectionFilters | null {
+  if (!value || typeof value !== "object") return null;
+  const input = value as Partial<SelectionFilters>;
+  if (typeof input.minMomentumPct !== "number" || typeof input.requireAboveLongMa !== "boolean" || typeof input.minAverageVolume !== "number" || typeof input.maxCandidates !== "number") return null;
+  return { minMomentumPct: input.minMomentumPct, requireAboveLongMa: input.requireAboveLongMa, minAverageVolume: Math.max(0, input.minAverageVolume), maxCandidates: Math.min(10, Math.max(1, Math.round(input.maxCandidates))) };
 }
 
 const DEMO_CANDIDATES: Record<SelectionMarket, SelectionCandidate[]> = {
@@ -70,6 +83,26 @@ const DEMO_CANDIDATES: Record<SelectionMarket, SelectionCandidate[]> = {
     { ticker: "SIM-HK-C", name: "示範候選 Gamma（非市場資料）", quoteCurrency: "示範 HKD", market: "hk", lastDate: "示範時間點", lastClose: 38.6, momentum60d: -0.031, aboveLongMa: false, averageVolume20d: 290_000, passed: false, reasons: [], dataWarning: "可互動示範資料，不是即時、延遲或歷史市場報價。" },
   ],
 };
+
+export function buildDemoComparisonShareHash(state: DemoComparisonShareState) {
+  const params = new URLSearchParams();
+  params.set(DEMO_COMPARISON_SHARE_HASH_KEY, JSON.stringify(state));
+  return `#${params.toString()}`;
+}
+
+export function parseDemoComparisonShareHash(hash: string): DemoComparisonShareState | null {
+  try {
+    const value = new URLSearchParams(hash.replace(/^#/, "")).get(DEMO_COMPARISON_SHARE_HASH_KEY);
+    const parsed = value ? JSON.parse(value) as Partial<DemoComparisonShareState> : null;
+    const filters = parseSharedDemoFilters(parsed?.filters);
+    if (!parsed || parsed.version !== 1 || !isSelectionMarket(parsed.market) || !filters || !Array.isArray(parsed.selectedTickers) || !Array.isArray(parsed.comparedTickers) || (parsed.highlight !== "auto" && !DEMO_COMPARISON_METRICS.some(metric => metric.key === parsed.highlight)) || (parsed.baseline !== "comparison_mean" && parsed.baseline !== "synthetic_market") || typeof parsed.colorVisionFriendly !== "boolean") return null;
+    const availableTickers = new Set(DEMO_CANDIDATES[parsed.market].map(candidate => candidate.ticker));
+    const normalize = (tickers: unknown[]) => tickers.filter((ticker): ticker is string => typeof ticker === "string" && availableTickers.has(ticker)).filter((ticker, index, values) => values.indexOf(ticker) === index);
+    return { version: 1, market: parsed.market, filters, selectedTickers: normalize(parsed.selectedTickers).slice(0, 5), comparedTickers: normalize(parsed.comparedTickers).slice(0, 3), highlight: parsed.highlight as DemoComparisonHighlight, baseline: parsed.baseline as DemoComparisonBaseline, colorVisionFriendly: parsed.colorVisionFriendly };
+  } catch {
+    return null;
+  }
+}
 
 function pctInput(value: number) {
   return Number.isFinite(value) ? Math.round(value * 100) : 0;
@@ -223,7 +256,7 @@ function DemoSparkline({ candidate }: { candidate: SelectionCandidate }) {
   return <figure className={`demo-sparkline ${candidate.passed ? "is-positive" : "is-negative"}`} aria-label={`${candidate.ticker} 合成示範趨勢，非市場資料`}><svg viewBox="0 0 100 32" preserveAspectRatio="none" role="img" aria-hidden="true"><path d="M0 31.5H100" className="sparkline-baseline" /><polyline points={points} /></svg><figcaption>合成示範趨勢 · 非市場資料</figcaption></figure>;
 }
 
-function DemoComparisonBarChart({ candidates, highlight, market, baseline, onBaselineChange }: { candidates: SelectionCandidate[]; highlight: DemoComparisonHighlight; market: SelectionMarket; baseline: DemoComparisonBaseline; onBaselineChange: (baseline: DemoComparisonBaseline) => void }) {
+function DemoComparisonBarChart({ candidates, highlight, market, baseline, colorVisionFriendly, onBaselineChange, onColorVisionFriendlyChange }: { candidates: SelectionCandidate[]; highlight: DemoComparisonHighlight; market: SelectionMarket; baseline: DemoComparisonBaseline; colorVisionFriendly: boolean; onBaselineChange: (baseline: DemoComparisonBaseline) => void; onColorVisionFriendlyChange: (value: boolean) => void }) {
   const [activeTicker, setActiveTicker] = useState<string | null>(null);
   const metric = getDemoComparisonMetric(candidates, highlight);
   const maximum = Math.max(...candidates.map(metric.getValue), 1);
@@ -232,11 +265,15 @@ function DemoComparisonBarChart({ candidates, highlight, market, baseline, onBas
   const baselineLabel = baseline === "comparison_mean" ? "目前比較平均值" : "合成示範整體基準";
   const baselineDifferenceState = baselineDifference?.percentage === null ? "not-computable" : baselineDifference ? baselineDifference.percentage > 0 ? "above-baseline" : baselineDifference.percentage < 0 ? "below-baseline" : "at-baseline" : "not-computable";
   const baselineDifferenceText = baselineDifference?.percentage === null ? `${baselineLabel}為 0，未計算百分比差異` : baselineDifference ? baselineDifference.percentage > 0 ? `高於${baselineLabel} +${baselineDifference.percentage.toFixed(1)}%` : baselineDifference.percentage < 0 ? `低於${baselineLabel} ${baselineDifference.percentage.toFixed(1)}%` : `等於${baselineLabel} 0.0%` : "無法計算基準差異";
-  return <section className="comparison-bar-chart" role="region" aria-label={`合成示範 ${metric.label} 長條圖`}><div><p className="section-kicker">Visual comparison / 合成示範</p><h4>{metric.label} 相對比較</h4><small>依目前高亮指標繪製；長條與數值均為合成示範資料，非市場表現。</small></div><div className="comparison-bar-list" role="img" aria-label={`目前比較候選的合成示範 ${metric.label} 相對長條圖`}><label className="comparison-baseline-toggle"><span>差異對比基準</span><select aria-label="長條圖差異對比基準" value={baseline} onChange={event => onBaselineChange(event.target.value as DemoComparisonBaseline)}><option value="comparison_mean">目前比較平均值</option><option value="synthetic_market">合成示範整體基準（非市場）</option></select></label>{baseline === "synthetic_market" && <small className="comparison-baseline-disclosure">「合成示範整體基準」由本頁固定示範候選計算，不是整體市場、指數或市場基準值。</small>}{candidates.map(candidate => { const value = metric.getValue(candidate); const width = Math.max(5, Math.round((value / maximum) * 100)); const isActive = candidate.ticker === activeTicker; return <div className={`comparison-bar-row ${isActive ? "is-active" : ""}`} key={candidate.ticker} tabIndex={0} aria-describedby={isActive ? "comparison-bar-tooltip" : undefined} onMouseEnter={() => setActiveTicker(candidate.ticker)} onMouseLeave={() => setActiveTicker(null)} onFocus={() => setActiveTicker(candidate.ticker)} onBlur={() => setActiveTicker(null)}><strong>{candidate.ticker}</strong><span><i style={{ width: `${width}%` }} /></span><b>{metric.format(value)}</b></div>; })}{activeCandidate && <div id="comparison-bar-tooltip" className="comparison-bar-tooltip" role="tooltip"><strong>{activeCandidate.ticker}</strong><span>{metric.label}</span><b>{metric.format(metric.getValue(activeCandidate))}</b><em className={`comparison-baseline-difference ${baselineDifferenceState}`}>{baselineDifferenceText}</em><small>{baseline === "comparison_mean" ? "合成示範資料／非市場資料" : "合成示範整體基準／非市場資料"}</small></div>}</div></section>;
+  return <section className={`comparison-bar-chart ${colorVisionFriendly ? "is-color-vision-friendly" : ""}`} role="region" aria-label={`合成示範 ${metric.label} 長條圖`}><div><p className="section-kicker">Visual comparison / 合成示範</p><h4>{metric.label} 相對比較</h4><small>依目前高亮指標繪製；長條與數值均為合成示範資料，非市場表現。</small></div><div className="comparison-bar-list" role="img" aria-label={`目前比較候選的合成示範 ${metric.label} 相對長條圖`}><label className="comparison-baseline-toggle"><span>差異對比基準</span><select aria-label="長條圖差異對比基準" value={baseline} onChange={event => onBaselineChange(event.target.value as DemoComparisonBaseline)}><option value="comparison_mean">目前比較平均值</option><option value="synthetic_market">合成示範整體基準（非市場）</option></select></label><label className="comparison-color-mode"><input type="checkbox" aria-label="色盲友善差異色彩" checked={colorVisionFriendly} onChange={event => onColorVisionFriendlyChange(event.target.checked)} /><span>色盲友善差異色彩</span><small>高於採藍色；低於採橙色；文字與正負號維持可讀。</small></label>{baseline === "synthetic_market" && <small className="comparison-baseline-disclosure">「合成示範整體基準」由本頁固定示範候選計算，不是整體市場、指數或市場基準值。</small>}{candidates.map(candidate => { const value = metric.getValue(candidate); const width = Math.max(5, Math.round((value / maximum) * 100)); const isActive = candidate.ticker === activeTicker; return <div className={`comparison-bar-row ${isActive ? "is-active" : ""}`} key={candidate.ticker} tabIndex={0} aria-describedby={isActive ? "comparison-bar-tooltip" : undefined} onMouseEnter={() => setActiveTicker(candidate.ticker)} onMouseLeave={() => setActiveTicker(null)} onFocus={() => setActiveTicker(candidate.ticker)} onBlur={() => setActiveTicker(null)}><strong>{candidate.ticker}</strong><span><i style={{ width: `${width}%` }} /></span><b>{metric.format(value)}</b></div>; })}{activeCandidate && <div id="comparison-bar-tooltip" className="comparison-bar-tooltip" role="tooltip"><strong>{activeCandidate.ticker}</strong><span>{metric.label}</span><b>{metric.format(metric.getValue(activeCandidate))}</b><em className={`comparison-baseline-difference ${baselineDifferenceState}`}>{baselineDifferenceText}</em><small>{baseline === "comparison_mean" ? "合成示範資料／非市場資料" : "合成示範整體基準／非市場資料"}</small></div>}</div></section>;
 }
 
 function DemoComparisonExportPanel({ title, note, watermark, watermarkOpacity, watermarkPosition, includePageNumber, isExporting, onTitleChange, onNoteChange, onWatermarkChange, onWatermarkOpacityChange, onWatermarkPositionChange, onPageNumberChange, onPreview, onExport }: { title: string; note: string; watermark: string; watermarkOpacity: number; watermarkPosition: DemoWatermarkPosition; includePageNumber: boolean; isExporting: boolean; onTitleChange: (value: string) => void; onNoteChange: (value: string) => void; onWatermarkChange: (value: string) => void; onWatermarkOpacityChange: (value: number) => void; onWatermarkPositionChange: (value: DemoWatermarkPosition) => void; onPageNumberChange: (value: boolean) => void; onPreview: () => void; onExport: (format: DemoComparisonExportFormat) => void }) {
   return <section className="comparison-export-panel" aria-label="匯出合成示範比較"><div><strong>匯出比較結果</strong><small>PNG 與 PDF 只含目前合成候選、目前高亮指標與不可移除的非市場資料警示；產生與下載均在瀏覽器中完成。</small></div><div className="comparison-export-fields"><label><span>匯出標題（選填）</span><input aria-label="匯出標題（選填）" value={title} maxLength={DEMO_EXPORT_TITLE_LIMIT} onChange={event => onTitleChange(event.target.value)} placeholder="例如：我的示範比較" /><small className={title.length >= DEMO_EXPORT_TITLE_LIMIT * .85 ? "near-limit" : ""}>{title.length}/{DEMO_EXPORT_TITLE_LIMIT} 字</small></label><label><span>備註（選填）</span><textarea aria-label="備註（選填）" value={note} maxLength={DEMO_EXPORT_NOTE_LIMIT} onChange={event => onNoteChange(event.target.value)} placeholder="例如：僅供討論操作流程" /><small className={note.length >= DEMO_EXPORT_NOTE_LIMIT * .85 ? "near-limit" : ""}>{note.length}/{DEMO_EXPORT_NOTE_LIMIT} 字</small></label><label><span>PDF 浮水印（選填）</span><input aria-label="PDF 浮水印（選填）" value={watermark} maxLength={DEMO_EXPORT_WATERMARK_LIMIT} onChange={event => onWatermarkChange(event.target.value)} placeholder="例如：Internal demo" /><small className={watermark.length >= DEMO_EXPORT_WATERMARK_LIMIT * .85 ? "near-limit" : ""}>{watermark.length}/{DEMO_EXPORT_WATERMARK_LIMIT} 字</small></label><label><span>浮水印位置</span><select aria-label="PDF 浮水印位置" value={watermarkPosition} onChange={event => onWatermarkPositionChange(event.target.value as DemoWatermarkPosition)}><option value="center">中央</option><option value="top_left">左上</option><option value="top_right">右上</option><option value="bottom_left">左下</option><option value="bottom_right">右下</option></select><small>避免與固定資料警示重疊。</small></label><label><span>浮水印透明度</span><input aria-label="PDF 浮水印透明度" type="range" min={DEMO_WATERMARK_OPACITY_MIN} max={DEMO_WATERMARK_OPACITY_MAX} value={watermarkOpacity} onChange={event => onWatermarkOpacityChange(Number(event.target.value))} /><small>{watermarkOpacity}%（{DEMO_WATERMARK_OPACITY_MIN}%–{DEMO_WATERMARK_OPACITY_MAX}%）</small></label><label className="comparison-pdf-option"><input type="checkbox" aria-label="PDF 加入頁碼" checked={includePageNumber} onChange={event => onPageNumberChange(event.target.checked)} /><span>PDF 加入頁碼</span><small>僅影響 PDF；顯示「第 1 頁 / 1」。</small></label></div><div className="comparison-export-actions"><Button type="button" variant="outline" disabled={isExporting} onClick={onPreview}>預覽 PDF</Button><Button type="button" variant="outline" disabled={isExporting} onClick={() => onExport("png")}><Download size={14} />{isExporting ? "正在建立…" : "匯出 PNG"}</Button><Button type="button" variant="outline" disabled={isExporting} onClick={() => onExport("pdf")}><Download size={14} />{isExporting ? "正在建立…" : "匯出 PDF"}</Button></div></section>;
+}
+
+function DemoComparisonSharePanel({ link, copied, onCreate }: { link: string | null; copied: boolean; onCreate: () => void }) {
+  return <section className="comparison-share-panel" aria-label="分享合成示範比較"><div><strong>產生分享連結</strong><small>連結只保存這一頁的合成示範市場、篩選條件、比較順序、圖表指標與資料警示；不含真實市場資料、帳戶或回測結果。</small></div><Button type="button" variant="outline" onClick={onCreate}><Link2 size={14} />{copied ? "已複製分享連結" : "產生分享連結"}</Button>{link && <label><span>可分享的合成示範連結</span><input aria-label="可分享的合成示範連結" readOnly value={link} onFocus={event => event.currentTarget.select()} /><small>{copied ? "已嘗試複製到剪貼簿；也可點欄位後自行複製。" : "請點欄位後複製；瀏覽器禁止剪貼簿時不會影響連結內容。"}</small></label>}</section>;
 }
 
 function DemoPdfPreviewDialog({ open, onOpenChange, svg, isExporting, onExport }: { open: boolean; onOpenChange: (open: boolean) => void; svg: string; isExporting: boolean; onExport: () => void }) {
@@ -316,6 +353,9 @@ export default function SelectionWorkbench() {
   const [includeComparisonPageNumber, setIncludeComparisonPageNumber] = useState(true);
   const [isComparisonPdfPreviewOpen, setIsComparisonPdfPreviewOpen] = useState(false);
   const [comparisonBaseline, setComparisonBaseline] = useState<DemoComparisonBaseline>("comparison_mean");
+  const [isColorVisionFriendly, setIsColorVisionFriendly] = useState(false);
+  const [comparisonShareLink, setComparisonShareLink] = useState<string | null>(null);
+  const [isComparisonShareCopied, setIsComparisonShareCopied] = useState(false);
   const comparisonUndoTimer = useRef<number | null>(null);
   const [demoGuideStep, setDemoGuideStep] = useState<DemoGuideStep>(0);
   const [isDemoGuidePlaying, setIsDemoGuidePlaying] = useState(false);
@@ -355,6 +395,24 @@ export default function SelectionWorkbench() {
       // Browser privacy settings can block storage; the current export still uses the in-memory selection.
     }
   }, [comparisonExportWatermarkOpacity, comparisonExportWatermarkPosition]);
+  useEffect(() => {
+    const shared = parseDemoComparisonShareHash(window.location.hash);
+    if (!shared) return;
+    setMarket(shared.market);
+    setInstrument("stock");
+    setMode("screen");
+    setIsDemo(true);
+    setFilters(shared.filters);
+    setSelectedTickers(shared.selectedTickers);
+    setComparedTickers(shared.comparedTickers);
+    setComparisonHighlight(shared.highlight);
+    setComparisonBaseline(shared.baseline);
+    setIsColorVisionFriendly(shared.colorVisionFriendly);
+  }, []);
+  useEffect(() => {
+    setComparisonShareLink(null);
+    setIsComparisonShareCopied(false);
+  }, [market, filters, selectedTickers, comparedTickers, comparisonHighlight, comparisonBaseline, isColorVisionFriendly]);
 
   const applyAssistant = async () => {
     const result = await assistant.mutateAsync({ intent: selfText });
@@ -432,6 +490,19 @@ export default function SelectionWorkbench() {
       setIsComparisonExporting(false);
     }
   };
+  const createDemoComparisonShareLink = async () => {
+    if (!comparedCandidates.length || typeof window === "undefined") return;
+    const state: DemoComparisonShareState = { version: 1, market, filters, selectedTickers, comparedTickers, highlight: comparisonHighlight, baseline: comparisonBaseline, colorVisionFriendly: isColorVisionFriendly };
+    const url = `${window.location.origin}${window.location.pathname}${buildDemoComparisonShareHash(state)}`;
+    setComparisonShareLink(url);
+    setIsComparisonShareCopied(false);
+    try {
+      await window.navigator.clipboard?.writeText(url);
+      setIsComparisonShareCopied(true);
+    } catch {
+      // The URL remains visible for manual copying when a browser blocks clipboard access.
+    }
+  };
   const playDemoGuide = () => {
     if (isDemoGuidePlaying) return;
     const reduceMotion = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -459,6 +530,9 @@ export default function SelectionWorkbench() {
     setComparisonDropTarget(null);
     setComparisonHighlight("auto");
     setComparisonBaseline("comparison_mean");
+    setIsColorVisionFriendly(false);
+    setComparisonShareLink(null);
+    setIsComparisonShareCopied(false);
     setClearedComparison(null);
     setComparisonExportError(null);
     setComparisonExportTitle("");
@@ -479,6 +553,9 @@ export default function SelectionWorkbench() {
     setSelectedTickers([]);
     setComparedTickers([]);
     setComparisonBaseline("comparison_mean");
+    setIsColorVisionFriendly(false);
+    setComparisonShareLink(null);
+    setIsComparisonShareCopied(false);
     setClearedComparison(null);
     setIsComparisonPdfPreviewOpen(false);
     setTransition("entering");
@@ -540,7 +617,7 @@ export default function SelectionWorkbench() {
         {mode === "screen" && !showingDemo && !poolText.trim() && <div className="selection-summary"><Lightbulb size={24} /><p>先輸入一組你定義的研究池，再用動能、均線與成交量條件篩選。候選排序不是推薦。</p></div>}
         {screening.isFetching && !showingDemo && <div className="loading-state compact"><span>正在讀取研究池的近期日線資料…</span></div>}
         {screening.error && !showingDemo && <div className="selection-error"><strong>目前無法完成候選排序</strong><p>{screening.error.message}</p></div>}
-        {showingDemo && comparedCandidates.length > 0 && <><EnhancedDemoComparisonBoard candidates={comparedCandidates} draggingTicker={draggingComparisonTicker} dropTargetTicker={comparisonDropTarget} highlight={comparisonHighlight} onDraggingChange={setDraggingComparisonTicker} onDropTargetChange={setComparisonDropTarget} onHighlightChange={setComparisonHighlight} onRemove={toggleComparison} onClear={clearComparison} onReorder={reorderComparison} onMove={moveComparison} /><DemoComparisonExportPanel title={comparisonExportTitle} note={comparisonExportNote} watermark={comparisonExportWatermark} watermarkOpacity={comparisonExportWatermarkOpacity} watermarkPosition={comparisonExportWatermarkPosition} includePageNumber={includeComparisonPageNumber} isExporting={isComparisonExporting} onTitleChange={setComparisonExportTitle} onNoteChange={setComparisonExportNote} onWatermarkChange={setComparisonExportWatermark} onWatermarkOpacityChange={setComparisonExportWatermarkOpacity} onWatermarkPositionChange={setComparisonExportWatermarkPosition} onPageNumberChange={setIncludeComparisonPageNumber} onPreview={() => setIsComparisonPdfPreviewOpen(true)} onExport={format => void exportDemoComparison(format)} /><DemoComparisonBarChart candidates={comparedCandidates} highlight={comparisonHighlight} market={market} baseline={comparisonBaseline} onBaselineChange={setComparisonBaseline} /></>}
+        {showingDemo && comparedCandidates.length > 0 && <><EnhancedDemoComparisonBoard candidates={comparedCandidates} draggingTicker={draggingComparisonTicker} dropTargetTicker={comparisonDropTarget} highlight={comparisonHighlight} onDraggingChange={setDraggingComparisonTicker} onDropTargetChange={setComparisonDropTarget} onHighlightChange={setComparisonHighlight} onRemove={toggleComparison} onClear={clearComparison} onReorder={reorderComparison} onMove={moveComparison} /><DemoComparisonExportPanel title={comparisonExportTitle} note={comparisonExportNote} watermark={comparisonExportWatermark} watermarkOpacity={comparisonExportWatermarkOpacity} watermarkPosition={comparisonExportWatermarkPosition} includePageNumber={includeComparisonPageNumber} isExporting={isComparisonExporting} onTitleChange={setComparisonExportTitle} onNoteChange={setComparisonExportNote} onWatermarkChange={setComparisonExportWatermark} onWatermarkOpacityChange={setComparisonExportWatermarkOpacity} onWatermarkPositionChange={setComparisonExportWatermarkPosition} onPageNumberChange={setIncludeComparisonPageNumber} onPreview={() => setIsComparisonPdfPreviewOpen(true)} onExport={format => void exportDemoComparison(format)} /><DemoComparisonBarChart candidates={comparedCandidates} highlight={comparisonHighlight} market={market} baseline={comparisonBaseline} colorVisionFriendly={isColorVisionFriendly} onBaselineChange={setComparisonBaseline} onColorVisionFriendlyChange={setIsColorVisionFriendly} /><DemoComparisonSharePanel link={comparisonShareLink} copied={isComparisonShareCopied} onCreate={() => void createDemoComparisonShareLink()} /></>}
         {showingDemo && clearedComparison && <aside className="comparison-undo" role="status"><div><strong>比較清單已清空</strong><small>還有 {Math.ceil(undoRemainingMs / 1000)} 秒可復原原本的排序與高亮指標。</small><div className="comparison-undo-progress" role="progressbar" aria-label="復原剩餘時間" aria-valuemin={0} aria-valuemax={DEMO_COMPARISON_UNDO_MS} aria-valuenow={Math.round(undoRemainingMs)}><i style={{ width: `${undoProgress}%` }} /></div></div><Button type="button" onClick={restoreClearedComparison}><RotateCcw size={14} />復原</Button></aside>}
         {showingDemo && comparisonExportError && <p className="selection-error" role="alert">{comparisonExportError}</p>}
         {mode === "screen" && activeScreening && <><p className={showingDemo ? "selection-disclosure demo-disclosure" : "selection-disclosure"}>{showingDemo ? "示範模式：" : "資料截止日："}{activeScreening.dataAsOf}。{activeScreening.warning}</p>{showingDemo && comparedTickers.length > 0 && <section className="demo-comparison" aria-label="示範候選比較"><div><p className="section-kicker">Comparison / 合成示範</p><h3>並排比較 {comparedTickers.length}/3</h3><small>僅比較合成示範數值；不連線市場資料、不產生回測或投資建議。</small></div><div className="demo-comparison-grid">{comparedTickers.map(ticker => { const candidate = demoCandidates.find(item => item.ticker === ticker); return candidate ? <article key={ticker}><button type="button" aria-label={`從比較移除 ${ticker}`} onClick={() => toggleComparison(ticker)}><X size={13} /></button><strong>{candidate.ticker}</strong><span>{candidate.name}</span><DemoSparkline candidate={candidate} /><small>60 日動能：{candidate.momentum60d === null ? "N/A" : `${(candidate.momentum60d * 100).toFixed(1)}%`}</small></article> : null; })}</div></section>}<div className="candidate-list">{activeScreening.candidates.map(candidate => <label className={candidate.passed ? "candidate-row passed" : "candidate-row"} key={candidate.ticker}><input type="checkbox" disabled={!candidate.passed || instrument !== "stock"} checked={selectedTickers.includes(candidate.ticker)} onChange={() => toggleCandidate(candidate.ticker)} /><div><div className="candidate-name-line"><strong>{candidate.ticker}</strong>{showingDemo && <DemoCandidateReasonTooltip candidate={candidate} filters={filters} isCompared={comparedTickers.includes(candidate.ticker)} comparisonFull={comparedTickers.length >= 3} onToggleComparison={toggleComparison} />}</div><span>{candidate.name}</span><small>{candidate.reasons.join(" · ")}</small><small>{showingDemo ? "示範時間點" : "資料列截止日"}：{candidate.lastDate} · 報價幣別：{candidate.quoteCurrency}</small>{candidate.dataWarning && <small className="warning">{candidate.dataWarning}</small>}</div><div className="candidate-metrics"><b className={candidate.passed ? "pass" : "fail"}>{candidate.passed ? "符合" : "未符合"}</b><span>{candidate.momentum60d === null ? "N/A" : `${(candidate.momentum60d * 100).toFixed(1)}%`}</span></div></label>)}</div></>}
