@@ -23,7 +23,7 @@ vi.mock("@/lib/trpc", () => ({
   },
 }));
 
-import SelectionWorkbench from "./SelectionWorkbench";
+import SelectionWorkbench, { buildDemoSelectionCsv } from "./SelectionWorkbench";
 
 const candidateData = {
   dataAsOf: "2026-08-20",
@@ -52,6 +52,7 @@ describe("guided selection workbench", () => {
   it("lets a user screen a supplied research pool, select a candidate, and hand it to the strategy backtest", async () => {
     render(<SelectionWorkbench />);
     fireEvent.click(screen.getByRole("button", { name: "開始正式研究" }));
+    fireEvent.click(screen.getByRole("button", { name: "清除示範並開始研究" }));
     await waitFor(() => expect(screen.getByRole("textbox", { name: /研究池代號/ })).toBeInTheDocument(), { timeout: 700 });
     fireEvent.change(screen.getByRole("textbox", { name: /研究池代號/ }), { target: { value: "AAPL, MSFT" } });
     expect(screen.getByText(/資料截止日：2026-08-20/)).toBeInTheDocument();
@@ -79,6 +80,7 @@ describe("guided selection workbench", () => {
     fireEvent.change(screen.getByRole("spinbutton", { name: /最小 60 日動能/ }), { target: { value: "20" } });
     expect(screen.queryByText(/已勾選 1 檔示範候選/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "開始正式研究" }));
+    fireEvent.click(screen.getByRole("button", { name: "清除示範並開始研究" }));
     await waitFor(() => expect(screen.queryByText("可互動示範已載入")).not.toBeInTheDocument(), { timeout: 700 });
     expect(screen.getByText(/先輸入一組你定義的研究池/)).toBeInTheDocument();
   });
@@ -89,7 +91,17 @@ describe("guided selection workbench", () => {
     await waitFor(() => expect(screen.getAllByText("SIM-US-A 的條件理由").length).toBeGreaterThan(0));
     expect(screen.getAllByText(/60 日動能/).length).toBeGreaterThan(1);
     expect(screen.getAllByText("符合").length).toBeGreaterThan(0);
+    expect(document.querySelectorAll(".value-met").length).toBeGreaterThan(0);
     expect(screen.getAllByText(/僅用來說明規則判定/).length).toBeGreaterThan(0);
+  });
+
+  it("asks for confirmation and preserves the demo when a user cancels", () => {
+    render(<SelectionWorkbench />);
+    fireEvent.click(screen.getByRole("button", { name: "開始正式研究" }));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("要離開互動示範嗎？");
+    fireEvent.click(screen.getByRole("button", { name: "保留示範" }));
+    expect(screen.getByText("可互動示範已載入")).toBeInTheDocument();
+    expect(screen.getByText(/已勾選 1 檔示範候選/)).toBeInTheDocument();
   });
 
   it("resets demo market, filters, and selected candidate to the initial state", () => {
@@ -106,9 +118,24 @@ describe("guided selection workbench", () => {
   it("smoothly clears demo state before presenting the formal research pool", async () => {
     render(<SelectionWorkbench />);
     fireEvent.click(screen.getByRole("button", { name: "開始正式研究" }));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("目前的合成候選、篩選條件與勾選狀態會被清除");
+    fireEvent.click(screen.getByRole("button", { name: "清除示範並開始研究" }));
     expect(screen.getByRole("button", { name: "正在切換正式研究…" })).toBeDisabled();
     await waitFor(() => expect(screen.getByRole("textbox", { name: /研究池代號/ })).toBeInTheDocument(), { timeout: 700 });
     expect(screen.queryByText("SIM-US-A")).not.toBeInTheDocument();
+  });
+
+  it("exports a CSV with current demo filters, selection state, and a synthetic-data warning", () => {
+    const csv = buildDemoSelectionCsv({
+      market: "us",
+      filters: { minMomentumPct: 0.1, requireAboveLongMa: true, minAverageVolume: 500_000, maxCandidates: 2 },
+      candidates: candidateData.candidates as never,
+      selectedTickers: ["AAPL"],
+    });
+    expect(csv).toContain("合成示範資料／非市場資料／非績效");
+    expect(csv).toContain("最小 60 日動能（%）\",\"10");
+    expect(csv).toContain("\"AAPL\",\"Apple Inc.\"");
+    expect(csv).toContain("\"true\"");
   });
 
   it("does not hand off a self-selected ticker that conflicts with the selected market", () => {
