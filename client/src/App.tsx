@@ -9,6 +9,7 @@ import StrategyWorkbench from "./pages/StrategyWorkbench";
 import ContributionWorkbench from "./pages/ContributionWorkbench";
 import AdvisorWorkbench from "./pages/AdvisorWorkbench";
 import SelectionWorkbench from "./pages/SelectionWorkbench";
+import KnowledgeHub from "./pages/KnowledgeHub";
 
 function Router() {
   // make sure to consider if you need authentication for certain routes
@@ -19,6 +20,7 @@ function Router() {
       <Route path={"/contributions"} component={ContributionWorkbench} />
       <Route path={"/advisor"} component={AdvisorWorkbench} />
       <Route path={"/selection"} component={SelectionWorkbench} />
+      <Route path={"/knowledge"} component={KnowledgeHub} />
       <Route path={"/404"} component={NotFound} />
       {/* Final fallback route */}
       <Route component={NotFound} />
