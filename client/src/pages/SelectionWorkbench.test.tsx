@@ -24,7 +24,7 @@ vi.mock("@/lib/trpc", () => ({
   },
 }));
 
-import SelectionWorkbench, { buildDemoComparisonReportSvg, buildDemoSelectionCsv, buildDemoSparklineSeries, DEMO_COMPARISON_UNDO_MS, DEMO_TOOLTIP_DELAY_MS } from "./SelectionWorkbench";
+import SelectionWorkbench, { buildDemoComparisonReportSvg, buildDemoSelectionCsv, buildDemoSparklineSeries, DEMO_COMPARISON_UNDO_MS, DEMO_EXPORT_NOTE_LIMIT, DEMO_EXPORT_TITLE_LIMIT, DEMO_EXPORT_WATERMARK_LIMIT, DEMO_TOOLTIP_DELAY_MS, getDemoComparisonMeanDifference } from "./SelectionWorkbench";
 
 const candidateData = {
   dataAsOf: "2026-08-20",
@@ -223,9 +223,11 @@ describe("guided selection workbench", () => {
   });
 
   it("builds a deterministic PNG/PDF report source with the current synthetic highlight and warning", () => {
-    const svg = buildDemoComparisonReportSvg({ market: "us", candidates: candidateData.candidates as never, highlight: "price", title: "我的示範比較", note: "僅供操作討論" });
+    const svg = buildDemoComparisonReportSvg({ market: "us", candidates: candidateData.candidates as never, highlight: "price", title: "我的示範比較", note: "僅供操作討論", watermark: "Internal demo", includePageNumber: true });
     expect(svg).toContain("我的示範比較");
     expect(svg).toContain("備註：僅供操作討論");
+    expect(svg).toContain("Internal demo");
+    expect(svg).toContain("第 1 頁 / 1");
     expect(svg).toContain("自訂高亮：示範價格");
     expect(svg).toContain("合成示範資料／非市場資料／非績效");
     expect(svg).toContain("Apple Inc.");
@@ -245,6 +247,24 @@ describe("guided selection workbench", () => {
     expect(barTooltip).toHaveTextContent("SIM-US-A");
     expect(barTooltip).toHaveTextContent("60 日動能");
     expect(barTooltip).toHaveTextContent("合成示範資料／非市場資料");
+  });
+
+  it("calculates a candidate's synthetic difference from the current comparison average without dividing by zero", () => {
+    const difference = getDemoComparisonMeanDifference(candidateData.candidates[0] as never, candidateData.candidates as never, "price");
+    expect(difference?.average).toBe(260);
+    expect(difference?.percentage).toBeCloseTo(-15.3846, 3);
+  });
+
+  it("limits and counts title, note, and PDF watermark text before export", async () => {
+    render(<SelectionWorkbench />);
+    fireEvent.focus(screen.getByRole("button", { name: /查看 SIM-US-A 的篩選理由/ }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "加入比較" }).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByRole("button", { name: "加入比較" })[0]!);
+    expect(screen.getByLabelText("匯出標題（選填）")).toHaveAttribute("maxlength", String(DEMO_EXPORT_TITLE_LIMIT));
+    expect(screen.getByLabelText("備註（選填）")).toHaveAttribute("maxlength", String(DEMO_EXPORT_NOTE_LIMIT));
+    expect(screen.getByLabelText("PDF 浮水印（選填）")).toHaveAttribute("maxlength", String(DEMO_EXPORT_WATERMARK_LIMIT));
+    fireEvent.change(screen.getByLabelText("匯出標題（選填）"), { target: { value: "研究筆記" } });
+    expect(screen.getByText(`4/${DEMO_EXPORT_TITLE_LIMIT} 字`)).toBeInTheDocument();
   });
 
   it("does not hand off a self-selected ticker that conflicts with the selected market", () => {
