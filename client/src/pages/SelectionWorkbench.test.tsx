@@ -122,10 +122,32 @@ describe("guided selection workbench", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "加入比較" })[0]!);
     const board = screen.getByRole("region", { name: "示範候選比較卡" });
     expect(board.querySelectorAll('article[draggable="true"]')).toHaveLength(2);
-    expect(board).toHaveTextContent("差異高亮：");
+    expect(board).toHaveTextContent("相對差異最大：");
     expect(board.querySelectorAll(".largest-difference").length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "將 SIM-US-B 往前排列" }));
     expect(board.textContent!.indexOf("SIM-US-B")).toBeLessThan(board.textContent!.indexOf("SIM-US-A"));
+  });
+
+  it("lets a user choose a synthetic comparison metric, shows a drag target, and clears the comparison", async () => {
+    render(<SelectionWorkbench />);
+    fireEvent.focus(screen.getByRole("button", { name: /查看 SIM-US-A 的篩選理由/ }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "加入比較" }).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByRole("button", { name: "加入比較" })[0]!);
+    fireEvent.focus(screen.getByRole("button", { name: /查看 SIM-US-B 的篩選理由/ }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "加入比較" }).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByRole("button", { name: "加入比較" })[0]!);
+    const board = screen.getByRole("region", { name: "示範候選比較卡" });
+    fireEvent.change(screen.getByLabelText("高亮指標"), { target: { value: "price" } });
+    expect(board).toHaveTextContent("自訂高亮：示範價格");
+    const cards = board.querySelectorAll('article[draggable="true"]');
+    fireEvent.dragStart(cards[0]!);
+    fireEvent.dragEnter(cards[1]!);
+    expect(cards[0]).toHaveClass("is-dragging");
+    expect(cards[1]).toHaveClass("is-drop-target");
+    fireEvent.dragEnd(cards[0]!);
+    fireEvent.click(screen.getByRole("button", { name: "一鍵清空" }));
+    expect(screen.queryByRole("region", { name: "示範候選比較卡" })).not.toBeInTheDocument();
+    expect(screen.getByText("可互動示範已載入")).toBeInTheDocument();
   });
 
   it("plays a labelled synthetic-data comparison guide without beginning formal research", () => {
