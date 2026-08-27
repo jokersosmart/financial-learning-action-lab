@@ -24,7 +24,7 @@ vi.mock("@/lib/trpc", () => ({
   },
 }));
 
-import SelectionWorkbench, { buildDemoComparisonReportSvg, buildDemoSelectionCsv, buildDemoSparklineSeries, DEMO_TOOLTIP_DELAY_MS } from "./SelectionWorkbench";
+import SelectionWorkbench, { buildDemoComparisonReportSvg, buildDemoSelectionCsv, buildDemoSparklineSeries, DEMO_COMPARISON_UNDO_MS, DEMO_TOOLTIP_DELAY_MS } from "./SelectionWorkbench";
 
 const candidateData = {
   dataAsOf: "2026-08-20",
@@ -148,6 +148,8 @@ describe("guided selection workbench", () => {
     fireEvent.click(screen.getByRole("button", { name: "一鍵清空" }));
     expect(screen.queryByRole("region", { name: "示範候選比較卡" })).not.toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("比較清單已清空");
+    expect(DEMO_COMPARISON_UNDO_MS).toBe(5000);
+    expect(screen.getByRole("progressbar", { name: "復原剩餘時間" })).toHaveAttribute("aria-valuemax", "5000");
     fireEvent.click(screen.getByRole("button", { name: "復原" }));
     expect(screen.getByRole("region", { name: "示範候選比較卡" })).toHaveTextContent("自訂高亮：示範價格");
     expect(screen.getByRole("region", { name: "合成示範 示範價格 長條圖" })).toBeInTheDocument();
@@ -221,11 +223,28 @@ describe("guided selection workbench", () => {
   });
 
   it("builds a deterministic PNG/PDF report source with the current synthetic highlight and warning", () => {
-    const svg = buildDemoComparisonReportSvg({ market: "us", candidates: candidateData.candidates as never, highlight: "price" });
-    expect(svg).toContain("合成示範候選比較");
+    const svg = buildDemoComparisonReportSvg({ market: "us", candidates: candidateData.candidates as never, highlight: "price", title: "我的示範比較", note: "僅供操作討論" });
+    expect(svg).toContain("我的示範比較");
+    expect(svg).toContain("備註：僅供操作討論");
     expect(svg).toContain("自訂高亮：示範價格");
     expect(svg).toContain("合成示範資料／非市場資料／非績效");
     expect(svg).toContain("Apple Inc.");
+  });
+
+  it("reveals the current synthetic value and metric when a comparison bar is hovered", async () => {
+    render(<SelectionWorkbench />);
+    fireEvent.focus(screen.getByRole("button", { name: /查看 SIM-US-A 的篩選理由/ }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "加入比較" }).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByRole("button", { name: "加入比較" })[0]!);
+    const chart = screen.getByRole("img", { name: "目前比較候選的合成示範 60 日動能 相對長條圖" });
+    const bar = chart.querySelector(".comparison-bar-row");
+    expect(bar).not.toBeNull();
+    fireEvent.mouseEnter(bar!);
+    const barTooltip = screen.getAllByRole("tooltip").find(element => element.classList.contains("comparison-bar-tooltip"));
+    expect(barTooltip).toBeDefined();
+    expect(barTooltip).toHaveTextContent("SIM-US-A");
+    expect(barTooltip).toHaveTextContent("60 日動能");
+    expect(barTooltip).toHaveTextContent("合成示範資料／非市場資料");
   });
 
   it("does not hand off a self-selected ticker that conflicts with the selected market", () => {
