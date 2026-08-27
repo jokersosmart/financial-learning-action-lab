@@ -24,7 +24,7 @@ vi.mock("@/lib/trpc", () => ({
   },
 }));
 
-import SelectionWorkbench, { buildDemoComparisonReportSvg, buildDemoSelectionCsv, buildDemoSparklineSeries, DEMO_COMPARISON_UNDO_MS, DEMO_EXPORT_NOTE_LIMIT, DEMO_EXPORT_TITLE_LIMIT, DEMO_EXPORT_WATERMARK_LIMIT, DEMO_TOOLTIP_DELAY_MS, DEMO_WATERMARK_OPACITY_MAX, DEMO_WATERMARK_OPACITY_MIN, getDemoComparisonMeanDifference, getDemoSyntheticMarketBaselineDifference } from "./SelectionWorkbench";
+import SelectionWorkbench, { buildDemoComparisonReportSvg, buildDemoSelectionCsv, buildDemoSparklineSeries, DEMO_COMPARISON_UNDO_MS, DEMO_EXPORT_NOTE_LIMIT, DEMO_EXPORT_TITLE_LIMIT, DEMO_EXPORT_WATERMARK_LIMIT, DEMO_TOOLTIP_DELAY_MS, DEMO_WATERMARK_OPACITY_MAX, DEMO_WATERMARK_OPACITY_MIN, DEMO_WATERMARK_PREFERENCES_KEY, getDemoComparisonMeanDifference, getDemoSyntheticMarketBaselineDifference } from "./SelectionWorkbench";
 
 const candidateData = {
   dataAsOf: "2026-08-20",
@@ -37,6 +37,7 @@ const candidateData = {
 
 describe("guided selection workbench", () => {
   beforeEach(() => {
+    window.localStorage.clear();
     mutationState.error = null;
     screenQueryMock.mockReturnValue({ data: candidateData, isFetching: false, error: null });
     assistMutateMock.mockResolvedValue({ market: "tw", instrument: "stock", explicitTickers: ["2330.TW"], unresolvedTerms: [], suggestedFilters: {}, clarification: "已僅保留明確代號。" });
@@ -260,7 +261,23 @@ describe("guided selection workbench", () => {
     expect(screen.getByText(/不是整體市場、指數或市場基準值/)).toBeInTheDocument();
     const chart = screen.getByRole("img", { name: "目前比較候選的合成示範 60 日動能 相對長條圖" });
     fireEvent.mouseEnter(chart.querySelector(".comparison-bar-row")!);
-    expect(screen.getAllByRole("tooltip").find(element => element.classList.contains("comparison-bar-tooltip"))).toHaveTextContent("相對合成示範整體基準");
+    expect(screen.getAllByRole("tooltip").find(element => element.classList.contains("comparison-bar-tooltip"))).toHaveTextContent("高於合成示範整體基準");
+  });
+
+  it("uses semantic green and red classes for positive and negative comparison-baseline differences", async () => {
+    render(<SelectionWorkbench />);
+    fireEvent.focus(screen.getByRole("button", { name: /查看 SIM-US-A 的篩選理由/ }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "加入比較" }).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByRole("button", { name: "加入比較" })[0]!);
+    fireEvent.focus(screen.getByRole("button", { name: /查看 SIM-US-B 的篩選理由/ }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "加入比較" }).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByRole("button", { name: "加入比較" })[0]!);
+    const chart = screen.getByRole("region", { name: /合成示範 .* 長條圖/ });
+    const bars = chart.querySelectorAll(".comparison-bar-row");
+    fireEvent.mouseEnter(bars[0]!);
+    expect(document.querySelector(".comparison-baseline-difference.above-baseline")).toHaveTextContent("高於目前比較平均值");
+    fireEvent.mouseEnter(bars[1]!);
+    expect(document.querySelector(".comparison-baseline-difference.below-baseline")).toHaveTextContent("低於目前比較平均值");
   });
 
   it("calculates a candidate's synthetic difference from the current comparison average without dividing by zero", () => {
@@ -299,6 +316,24 @@ describe("guided selection workbench", () => {
     await waitFor(() => expect(screen.getByRole("dialog")).toHaveTextContent("PDF 匯出預覽"));
     expect(screen.getByRole("img", { name: "合成示範比較 PDF 預覽" }).getAttribute("src")).toContain(encodeURIComponent("預覽標題"));
     expect(screen.getByRole("dialog")).toHaveTextContent("固定非市場資料／非績效警示不可移除");
+    expect(screen.getByRole("button", { name: "下載 PDF" })).toBeInTheDocument();
+  });
+
+  it("restores the last safe watermark position and opacity from browser preferences", async () => {
+    const first = render(<SelectionWorkbench />);
+    fireEvent.focus(screen.getByRole("button", { name: /查看 SIM-US-A 的篩選理由/ }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "加入比較" }).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByRole("button", { name: "加入比較" })[0]!);
+    fireEvent.change(screen.getByLabelText("PDF 浮水印位置"), { target: { value: "bottom_right" } });
+    fireEvent.change(screen.getByLabelText("PDF 浮水印透明度"), { target: { value: "29" } });
+    await waitFor(() => expect(window.localStorage.getItem(DEMO_WATERMARK_PREFERENCES_KEY)).toContain('"opacity":29'));
+    first.unmount();
+    render(<SelectionWorkbench />);
+    fireEvent.focus(screen.getByRole("button", { name: /查看 SIM-US-A 的篩選理由/ }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "加入比較" }).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByRole("button", { name: "加入比較" })[0]!);
+    await waitFor(() => expect(screen.getByLabelText("PDF 浮水印位置")).toHaveValue("bottom_right"));
+    expect(screen.getByLabelText("PDF 浮水印透明度")).toHaveValue("29");
   });
 
   it("does not hand off a self-selected ticker that conflicts with the selected market", () => {

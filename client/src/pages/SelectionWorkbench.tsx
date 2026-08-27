@@ -39,6 +39,19 @@ export const DEMO_EXPORT_NOTE_LIMIT = 120;
 export const DEMO_EXPORT_WATERMARK_LIMIT = 36;
 export const DEMO_WATERMARK_OPACITY_MIN = 8;
 export const DEMO_WATERMARK_OPACITY_MAX = 32;
+export const DEMO_WATERMARK_PREFERENCES_KEY = "historical-investment.demo-comparison.watermark-preferences.v1";
+
+function loadDemoWatermarkPreferences() {
+  const defaults = { opacity: 13, position: "center" as DemoWatermarkPosition };
+  if (typeof window === "undefined") return defaults;
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(DEMO_WATERMARK_PREFERENCES_KEY) ?? "null") as { opacity?: unknown; position?: unknown } | null;
+    const positions: DemoWatermarkPosition[] = ["center", "top_left", "top_right", "bottom_left", "bottom_right"];
+    return { opacity: typeof saved?.opacity === "number" && Number.isFinite(saved.opacity) ? Math.min(DEMO_WATERMARK_OPACITY_MAX, Math.max(DEMO_WATERMARK_OPACITY_MIN, saved.opacity)) : defaults.opacity, position: typeof saved?.position === "string" && positions.includes(saved.position as DemoWatermarkPosition) ? saved.position as DemoWatermarkPosition : defaults.position };
+  } catch {
+    return defaults;
+  }
+}
 
 const DEMO_CANDIDATES: Record<SelectionMarket, SelectionCandidate[]> = {
   us: [
@@ -217,8 +230,9 @@ function DemoComparisonBarChart({ candidates, highlight, market, baseline, onBas
   const activeCandidate = candidates.find(candidate => candidate.ticker === activeTicker);
   const baselineDifference = activeCandidate ? baseline === "comparison_mean" ? getDemoComparisonMeanDifference(activeCandidate, candidates, highlight) : getDemoSyntheticMarketBaselineDifference(activeCandidate, market, highlight) : null;
   const baselineLabel = baseline === "comparison_mean" ? "目前比較平均值" : "合成示範整體基準";
-  const baselineDifferenceText = baselineDifference?.percentage === null ? `${baselineLabel}為 0，未計算百分比差異` : baselineDifference ? `相對${baselineLabel} ${baselineDifference.percentage >= 0 ? "+" : ""}${baselineDifference.percentage.toFixed(1)}%` : "無法計算基準差異";
-  return <section className="comparison-bar-chart" aria-label={`合成示範 ${metric.label} 長條圖`}><div><p className="section-kicker">Visual comparison / 合成示範</p><h4>{metric.label} 相對比較</h4><small>依目前高亮指標繪製；長條與數值均為合成示範資料，非市場表現。</small></div><div className="comparison-bar-list" role="img" aria-label={`目前比較候選的合成示範 ${metric.label} 相對長條圖`}><label className="comparison-baseline-toggle"><span>差異對比基準</span><select aria-label="長條圖差異對比基準" value={baseline} onChange={event => onBaselineChange(event.target.value as DemoComparisonBaseline)}><option value="comparison_mean">目前比較平均值</option><option value="synthetic_market">合成示範整體基準（非市場）</option></select></label>{baseline === "synthetic_market" && <small className="comparison-baseline-disclosure">「合成示範整體基準」由本頁固定示範候選計算，不是整體市場、指數或市場基準值。</small>}{candidates.map(candidate => { const value = metric.getValue(candidate); const width = Math.max(5, Math.round((value / maximum) * 100)); const isActive = candidate.ticker === activeTicker; return <div className={`comparison-bar-row ${isActive ? "is-active" : ""}`} key={candidate.ticker} tabIndex={0} aria-describedby={isActive ? "comparison-bar-tooltip" : undefined} onMouseEnter={() => setActiveTicker(candidate.ticker)} onMouseLeave={() => setActiveTicker(null)} onFocus={() => setActiveTicker(candidate.ticker)} onBlur={() => setActiveTicker(null)}><strong>{candidate.ticker}</strong><span><i style={{ width: `${width}%` }} /></span><b>{metric.format(value)}</b></div>; })}{activeCandidate && <div id="comparison-bar-tooltip" className="comparison-bar-tooltip" role="tooltip"><strong>{activeCandidate.ticker}</strong><span>{metric.label}</span><b>{metric.format(metric.getValue(activeCandidate))}</b><em className={baselineDifference?.percentage !== null && (baselineDifference?.percentage ?? 0) < 0 ? "below-average" : "above-average"}>{baselineDifferenceText}</em><small>{baseline === "comparison_mean" ? "合成示範資料／非市場資料" : "合成示範整體基準／非市場資料"}</small></div>}</div></section>;
+  const baselineDifferenceState = baselineDifference?.percentage === null ? "not-computable" : baselineDifference ? baselineDifference.percentage > 0 ? "above-baseline" : baselineDifference.percentage < 0 ? "below-baseline" : "at-baseline" : "not-computable";
+  const baselineDifferenceText = baselineDifference?.percentage === null ? `${baselineLabel}為 0，未計算百分比差異` : baselineDifference ? baselineDifference.percentage > 0 ? `高於${baselineLabel} +${baselineDifference.percentage.toFixed(1)}%` : baselineDifference.percentage < 0 ? `低於${baselineLabel} ${baselineDifference.percentage.toFixed(1)}%` : `等於${baselineLabel} 0.0%` : "無法計算基準差異";
+  return <section className="comparison-bar-chart" role="region" aria-label={`合成示範 ${metric.label} 長條圖`}><div><p className="section-kicker">Visual comparison / 合成示範</p><h4>{metric.label} 相對比較</h4><small>依目前高亮指標繪製；長條與數值均為合成示範資料，非市場表現。</small></div><div className="comparison-bar-list" role="img" aria-label={`目前比較候選的合成示範 ${metric.label} 相對長條圖`}><label className="comparison-baseline-toggle"><span>差異對比基準</span><select aria-label="長條圖差異對比基準" value={baseline} onChange={event => onBaselineChange(event.target.value as DemoComparisonBaseline)}><option value="comparison_mean">目前比較平均值</option><option value="synthetic_market">合成示範整體基準（非市場）</option></select></label>{baseline === "synthetic_market" && <small className="comparison-baseline-disclosure">「合成示範整體基準」由本頁固定示範候選計算，不是整體市場、指數或市場基準值。</small>}{candidates.map(candidate => { const value = metric.getValue(candidate); const width = Math.max(5, Math.round((value / maximum) * 100)); const isActive = candidate.ticker === activeTicker; return <div className={`comparison-bar-row ${isActive ? "is-active" : ""}`} key={candidate.ticker} tabIndex={0} aria-describedby={isActive ? "comparison-bar-tooltip" : undefined} onMouseEnter={() => setActiveTicker(candidate.ticker)} onMouseLeave={() => setActiveTicker(null)} onFocus={() => setActiveTicker(candidate.ticker)} onBlur={() => setActiveTicker(null)}><strong>{candidate.ticker}</strong><span><i style={{ width: `${width}%` }} /></span><b>{metric.format(value)}</b></div>; })}{activeCandidate && <div id="comparison-bar-tooltip" className="comparison-bar-tooltip" role="tooltip"><strong>{activeCandidate.ticker}</strong><span>{metric.label}</span><b>{metric.format(metric.getValue(activeCandidate))}</b><em className={`comparison-baseline-difference ${baselineDifferenceState}`}>{baselineDifferenceText}</em><small>{baseline === "comparison_mean" ? "合成示範資料／非市場資料" : "合成示範整體基準／非市場資料"}</small></div>}</div></section>;
 }
 
 function DemoComparisonExportPanel({ title, note, watermark, watermarkOpacity, watermarkPosition, includePageNumber, isExporting, onTitleChange, onNoteChange, onWatermarkChange, onWatermarkOpacityChange, onWatermarkPositionChange, onPageNumberChange, onPreview, onExport }: { title: string; note: string; watermark: string; watermarkOpacity: number; watermarkPosition: DemoWatermarkPosition; includePageNumber: boolean; isExporting: boolean; onTitleChange: (value: string) => void; onNoteChange: (value: string) => void; onWatermarkChange: (value: string) => void; onWatermarkOpacityChange: (value: number) => void; onWatermarkPositionChange: (value: DemoWatermarkPosition) => void; onPageNumberChange: (value: boolean) => void; onPreview: () => void; onExport: (format: DemoComparisonExportFormat) => void }) {
@@ -297,8 +311,8 @@ export default function SelectionWorkbench() {
   const [comparisonExportTitle, setComparisonExportTitle] = useState("");
   const [comparisonExportNote, setComparisonExportNote] = useState("");
   const [comparisonExportWatermark, setComparisonExportWatermark] = useState("");
-  const [comparisonExportWatermarkOpacity, setComparisonExportWatermarkOpacity] = useState(13);
-  const [comparisonExportWatermarkPosition, setComparisonExportWatermarkPosition] = useState<DemoWatermarkPosition>("center");
+  const [comparisonExportWatermarkOpacity, setComparisonExportWatermarkOpacity] = useState(() => loadDemoWatermarkPreferences().opacity);
+  const [comparisonExportWatermarkPosition, setComparisonExportWatermarkPosition] = useState<DemoWatermarkPosition>(() => loadDemoWatermarkPreferences().position);
   const [includeComparisonPageNumber, setIncludeComparisonPageNumber] = useState(true);
   const [isComparisonPdfPreviewOpen, setIsComparisonPdfPreviewOpen] = useState(false);
   const [comparisonBaseline, setComparisonBaseline] = useState<DemoComparisonBaseline>("comparison_mean");
@@ -334,6 +348,13 @@ export default function SelectionWorkbench() {
     const interval = window.setInterval(() => setUndoNow(Date.now()), 100);
     return () => window.clearInterval(interval);
   }, [clearedComparison?.clearedAt]);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(DEMO_WATERMARK_PREFERENCES_KEY, JSON.stringify({ opacity: comparisonExportWatermarkOpacity, position: comparisonExportWatermarkPosition }));
+    } catch {
+      // Browser privacy settings can block storage; the current export still uses the in-memory selection.
+    }
+  }, [comparisonExportWatermarkOpacity, comparisonExportWatermarkPosition]);
 
   const applyAssistant = async () => {
     const result = await assistant.mutateAsync({ intent: selfText });
@@ -443,8 +464,6 @@ export default function SelectionWorkbench() {
     setComparisonExportTitle("");
     setComparisonExportNote("");
     setComparisonExportWatermark("");
-    setComparisonExportWatermarkOpacity(13);
-    setComparisonExportWatermarkPosition("center");
     setIncludeComparisonPageNumber(true);
     setIsComparisonPdfPreviewOpen(false);
     setDemoGuideStep(0);
