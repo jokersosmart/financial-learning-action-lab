@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CandlestickPanel } from "./CandlestickPanel";
 
-const points = Array.from({ length: 190 }, (_, index) => ({ date: `D${String(index + 1).padStart(3, "0")}`, open: 100 + index, high: 103 + index, low: 97 + index, close: 101 + index }));
+const points = Array.from({ length: 190 }, (_, index) => ({ date: `D${String(index + 1).padStart(3, "0")}`, open: 100 + index, high: 103 + index, low: 97 + index, close: 101 + index, volume: 100_000 + index * 1_000 }));
 
 describe("CandlestickPanel", () => {
   beforeEach(() => {
@@ -20,7 +20,7 @@ describe("CandlestickPanel", () => {
     expect(screen.getByLabelText("日線 K 棒、交易事件與風險價格線")).toHaveClass("reduced-motion");
     expect(screen.getByRole("status")).toHaveTextContent("160 根日線");
     fireEvent.click(screen.getByRole("button", { name: "交易事件焦點" }));
-    expect(screen.getByText("日線 OHLC · 交易事件焦點")).toBeInTheDocument();
+    expect(screen.getByText("日線 OHLC · 5MA／10MA · 交易事件焦點")).toBeInTheDocument();
     fireEvent.focus(screen.getByRole("button", { name: "D010，買進" }));
     expect(screen.getByRole("tooltip")).toHaveTextContent("前一日訊號、下一日成交");
     expect(screen.getByRole("tooltip")).toHaveTextContent("訊號日");
@@ -77,17 +77,29 @@ describe("CandlestickPanel", () => {
     render(<CandlestickPanel points={points} markers={[{ id: "animated-entry", date: "D170", label: "買進", kind: "entry" }]} />);
 
     const panel = screen.getByLabelText("日線 K 棒、交易事件與風險價格線");
-    expect(screen.getByRole("button", { name: "播放 K 棒演繹" })).toBeEnabled();
-    expect(screen.getByText("想看動畫可按「播放 K 棒演繹」；放大 K 棒可專注閱讀圖形。")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "播放或暫停 K 棒演繹" })).toBeEnabled();
+    expect(screen.getByText("按播放、逐根按鈕或先聚焦圖表後使用快捷鍵，即可觀察每根 K 棒變化。")).toBeInTheDocument();
+    expect(screen.getByLabelText("成交量柱狀圖")).toBeInTheDocument();
+    expect(screen.getByLabelText("5MA 移動平均線")).toBeInTheDocument();
+    expect(screen.getByLabelText("10MA 移動平均線")).toBeInTheDocument();
+    panel.focus();
+    fireEvent.keyDown(panel, { key: "ArrowRight" });
+    expect(screen.getByText(/停在第 1／160 根 K 棒；可逐根檢視或繼續播放。/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "放大 K 棒" }));
     expect(panel).toHaveClass("is-focus-mode");
     expect(screen.getByRole("button", { name: "結束專注閱讀" })).toHaveAttribute("aria-pressed", "true");
 
-    fireEvent.click(screen.getByRole("button", { name: "播放 K 棒演繹" }));
-    expect(panel).toHaveClass("is-replaying");
-    expect(screen.getByRole("button", { name: "播放 K 棒演繹" })).toHaveTextContent("K 棒演繹中…");
-    expect(screen.getByText("正依時間順序演繹目前可見 K 棒與事件標記。")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "播放或暫停 K 棒演繹" }));
+    expect(panel).toHaveClass("is-playing");
+    expect(screen.getByRole("button", { name: "播放或暫停 K 棒演繹" })).toHaveTextContent("暫停 K 棒");
+    expect(screen.getByText(/正以一般速度依序演繹第 1／160 根 K 棒。/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "上一根 K 棒" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "下一根 K 棒" })).toBeInTheDocument();
+    expect(screen.getByLabelText("K 棒播放速度")).toHaveValue("normal");
+
+    fireEvent.click(screen.getByRole("button", { name: "獨立開啟" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("K 棒全螢幕分析");
   });
 
   it("stores, restores, overwrites, scopes, and deletes named chart viewpoints without changing OHLC data", () => {

@@ -43,7 +43,7 @@ const initialForm: FormState = {
 const klinePreviewPoints = Array.from({ length: 44 }, (_, index) => {
   const close = 104 + Math.sin(index / 3.6) * 7 + index * .32 + (index % 7 === 0 ? -4 : 0);
   const open = close + Math.sin(index * 1.8) * 2.8;
-  return { date: new Date(Date.UTC(2024, 0, index + 2)).toISOString().slice(0, 10), open, high: Math.max(open, close) + 2.4, low: Math.min(open, close) - 2.1, close };
+  return { date: new Date(Date.UTC(2024, 0, index + 2)).toISOString().slice(0, 10), open, high: Math.max(open, close) + 2.4, low: Math.min(open, close) - 2.1, close, volume: 640_000 + Math.round(Math.abs(Math.sin(index / 2.7)) * 980_000) + index * 8_000 };
 });
 
 const klinePreviewMarkers = [
