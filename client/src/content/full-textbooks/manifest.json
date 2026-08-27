@@ -1,0 +1,20 @@
+[
+  {
+    "sourceId": "source-1",
+    "outputPath": "/home/ubuntu/historical-investment-visualizer/client/src/content/full-textbooks/source-1.md",
+    "chunkCount": 21,
+    "characterCount": 131491
+  },
+  {
+    "sourceId": "source-2",
+    "outputPath": "/home/ubuntu/historical-investment-visualizer/client/src/content/full-textbooks/source-2.md",
+    "chunkCount": 40,
+    "characterCount": 267339
+  },
+  {
+    "sourceId": "source-3",
+    "outputPath": "/home/ubuntu/historical-investment-visualizer/client/src/content/full-textbooks/source-3.md",
+    "chunkCount": 29,
+    "characterCount": 197133
+  }
+]

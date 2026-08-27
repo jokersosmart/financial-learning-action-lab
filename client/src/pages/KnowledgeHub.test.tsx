@@ -1,18 +1,23 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import React from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import KnowledgeHub from "./KnowledgeHub";
 import { knowledgeCapsules } from "@/content/knowledgeCapsules";
 
+vi.mock("@/components/FullTextbookLibrary", () => ({
+  FullTextbookLibrary: () => <section aria-label="完整教材測試替身">完整校訂教材庫</section>,
+}));
+
 afterEach(cleanup);
 
 describe("KnowledgeHub", () => {
-  it("states the neutral educational boundary and does not contain external course links", () => {
+  it("states the neutral capsule boundary and keeps the full-text source layer separate", () => {
     render(<KnowledgeHub />);
     expect(screen.getByText(/公開教育・不提供個人化建議/)).toBeInTheDocument();
     expect(screen.getByText(/內容不含人名、課程、品牌、商品代號或外部導流/)).toBeInTheDocument();
+    expect(screen.getByLabelText("完整教材測試替身")).toHaveTextContent("完整校訂教材庫");
     expect(knowledgeCapsules.some(capsule => capsule.action?.href.startsWith("http"))).toBe(false);
     expect(knowledgeCapsules.every(capsule => capsule.boundary.length > 0)).toBe(true);
   });
