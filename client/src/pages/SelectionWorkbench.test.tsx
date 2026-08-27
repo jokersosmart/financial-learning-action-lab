@@ -24,7 +24,7 @@ vi.mock("@/lib/trpc", () => ({
   },
 }));
 
-import SelectionWorkbench, { buildDemoSelectionCsv, DEMO_TOOLTIP_DELAY_MS } from "./SelectionWorkbench";
+import SelectionWorkbench, { buildDemoSelectionCsv, buildDemoSparklineSeries, DEMO_TOOLTIP_DELAY_MS } from "./SelectionWorkbench";
 
 const candidateData = {
   dataAsOf: "2026-08-20",
@@ -97,6 +97,34 @@ describe("guided selection workbench", () => {
     expect(document.querySelectorAll(".value-met svg[aria-hidden='true']").length).toBeGreaterThan(0);
     expect(TOOLTIP_COLLISION_PADDING).toBe(12);
     expect(screen.getAllByText(/僅用來說明規則判定/).length).toBeGreaterThan(0);
+  });
+
+  it("adds demo candidates to a three-item comparison tray and renders synthetic sparklines", async () => {
+    render(<SelectionWorkbench />);
+    fireEvent.focus(screen.getByRole("button", { name: /查看 SIM-US-A 的篩選理由/ }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "加入比較" }).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByRole("button", { name: "加入比較" })[0]!);
+    expect(screen.getByRole("region", { name: "示範候選比較" })).toHaveTextContent("並排比較 1/3");
+    expect(screen.getAllByLabelText("SIM-US-A 合成示範趨勢，非市場資料").length).toBeGreaterThan(0);
+    fireEvent.focus(screen.getByRole("button", { name: /查看 SIM-US-B 的篩選理由/ }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "加入比較" }).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByRole("button", { name: "加入比較" })[0]!);
+    expect(screen.getByRole("region", { name: "示範候選比較" })).toHaveTextContent("並排比較 2/3");
+  });
+
+  it("closes an open demo tooltip from its touch-friendly close control", async () => {
+    render(<SelectionWorkbench />);
+    fireEvent.click(screen.getByRole("button", { name: /查看 SIM-US-A 的篩選理由/ }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "關閉 SIM-US-A 的篩選理由" }).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByRole("button", { name: "關閉 SIM-US-A 的篩選理由" })[0]!);
+    await waitFor(() => expect(screen.queryByText("SIM-US-A 的條件理由")).not.toBeInTheDocument());
+  });
+
+  it("creates a deterministic synthetic sparkline series without representing market history", () => {
+    const series = buildDemoSparklineSeries(candidateData.candidates[0] as never);
+    expect(series).toHaveLength(8);
+    expect(series[0]).toBe(100);
+    expect(series.at(-1)).toBeGreaterThan(100);
   });
 
   it("asks for confirmation and preserves the demo when a user cancels", () => {
