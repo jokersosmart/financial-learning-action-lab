@@ -13,10 +13,11 @@ vi.mock("@/components/FullTextbookLibrary", () => ({
 afterEach(cleanup);
 
 describe("KnowledgeHub", () => {
-  it("states the neutral capsule boundary and keeps the full-text source layer separate", () => {
+  it("keeps the public education positioning and full-text source layer separate without exposing internal instructions", () => {
     render(<KnowledgeHub />);
     expect(screen.getByText(/公開教育・不提供個人化建議/)).toBeInTheDocument();
-    expect(screen.getByText(/內容不含人名、課程、品牌、商品代號或外部導流/)).toBeInTheDocument();
+    expect(screen.queryByText(/內容不含人名、課程、品牌、商品代號或外部導流/)).not.toBeInTheDocument();
+    expect(screen.queryByText("先理解，再做研究")).not.toBeInTheDocument();
     expect(screen.getByLabelText("完整教材測試替身")).toHaveTextContent("完整校訂教材庫");
     expect(knowledgeCapsules.some(capsule => capsule.action?.href.startsWith("http"))).toBe(false);
     expect(knowledgeCapsules.every(capsule => capsule.boundary.length > 0)).toBe(true);
