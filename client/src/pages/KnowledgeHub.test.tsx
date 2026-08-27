@@ -6,19 +6,20 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import KnowledgeHub from "./KnowledgeHub";
 import { knowledgeCapsules } from "@/content/knowledgeCapsules";
 
-vi.mock("@/components/FullTextbookLibrary", () => ({
-  FullTextbookLibrary: () => <section aria-label="完整教材測試替身">完整校訂教材庫</section>,
+vi.mock("@/components/SimplifiedLearningLibrary", () => ({
+  SimplifiedLearningLibrary: () => <section aria-label="白話學習路徑測試替身">白話整理學習路徑</section>,
 }));
 
 afterEach(cleanup);
 
 describe("KnowledgeHub", () => {
-  it("keeps the public education positioning and full-text source layer separate without exposing internal instructions", () => {
+  it("keeps the public education positioning and provides a simplified learning layer without exposing internal instructions", () => {
     render(<KnowledgeHub />);
     expect(screen.getByText(/公開教育・不提供個人化建議/)).toBeInTheDocument();
     expect(screen.queryByText(/內容不含人名、課程、品牌、商品代號或外部導流/)).not.toBeInTheDocument();
     expect(screen.queryByText("先理解，再做研究")).not.toBeInTheDocument();
-    expect(screen.getByLabelText("完整教材測試替身")).toHaveTextContent("完整校訂教材庫");
+    expect(screen.getByLabelText("白話學習路徑測試替身")).toHaveTextContent("白話整理學習路徑");
+    expect(screen.queryByText("完整校訂教材庫")).not.toBeInTheDocument();
     expect(knowledgeCapsules.some(capsule => capsule.action?.href.startsWith("http"))).toBe(false);
     expect(knowledgeCapsules.every(capsule => capsule.boundary.length > 0)).toBe(true);
   });
