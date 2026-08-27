@@ -4,6 +4,14 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
+class ResizeObserverMock {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+vi.stubGlobal("ResizeObserver", ResizeObserverMock);
+
 const { assistMutateMock, mutationState, screenQueryMock } = vi.hoisted(() => ({ assistMutateMock: vi.fn(), mutationState: { error: null as Error | null }, screenQueryMock: vi.fn() }));
 
 vi.mock("@/lib/trpc", () => ({
@@ -41,9 +49,10 @@ describe("guided selection workbench", () => {
     expect(screen.getByText(/目前先停止金額型篩選與回測/)).toBeInTheDocument();
   });
 
-  it("lets a user screen a supplied research pool, select a candidate, and hand it to the strategy backtest", () => {
+  it("lets a user screen a supplied research pool, select a candidate, and hand it to the strategy backtest", async () => {
     render(<SelectionWorkbench />);
     fireEvent.click(screen.getByRole("button", { name: "開始正式研究" }));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: /研究池代號/ })).toBeInTheDocument(), { timeout: 700 });
     fireEvent.change(screen.getByRole("textbox", { name: /研究池代號/ }), { target: { value: "AAPL, MSFT" } });
     expect(screen.getByText(/資料截止日：2026-08-20/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: /AAPL/ }));
@@ -61,7 +70,7 @@ describe("guided selection workbench", () => {
     expect(assistMutateMock).toHaveBeenCalledWith({ intent: "研究 2330.TW" });
   });
 
-  it("loads a clearly labelled interactive demo without enabling a market-data handoff", () => {
+  it("loads a clearly labelled interactive demo without enabling a market-data handoff", async () => {
     render(<SelectionWorkbench />);
     expect(screen.getByText("可互動示範已載入")).toBeInTheDocument();
     expect(screen.getByText(/合成示範資料/)).toBeInTheDocument();
@@ -70,8 +79,36 @@ describe("guided selection workbench", () => {
     fireEvent.change(screen.getByRole("spinbutton", { name: /最小 60 日動能/ }), { target: { value: "20" } });
     expect(screen.queryByText(/已勾選 1 檔示範候選/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "開始正式研究" }));
-    expect(screen.queryByText("可互動示範已載入")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("可互動示範已載入")).not.toBeInTheDocument(), { timeout: 700 });
     expect(screen.getByText(/先輸入一組你定義的研究池/)).toBeInTheDocument();
+  });
+
+  it("explains each demo candidate's pass or fail reasons in a focusable tooltip", async () => {
+    render(<SelectionWorkbench />);
+    fireEvent.focus(screen.getByRole("button", { name: /查看 SIM-US-A 的篩選理由/ }));
+    await waitFor(() => expect(screen.getAllByText("SIM-US-A 的條件理由").length).toBeGreaterThan(0));
+    expect(screen.getAllByText(/60 日動能/).length).toBeGreaterThan(1);
+    expect(screen.getAllByText("符合").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/僅用來說明規則判定/).length).toBeGreaterThan(0);
+  });
+
+  it("resets demo market, filters, and selected candidate to the initial state", () => {
+    render(<SelectionWorkbench />);
+    fireEvent.click(screen.getByRole("button", { name: /港股/ }));
+    fireEvent.change(screen.getByRole("spinbutton", { name: /最小 60 日動能/ }), { target: { value: "20" } });
+    fireEvent.click(screen.getByRole("button", { name: "重設為預設值" }));
+    expect(screen.getByRole("button", { name: /美股/ })).toHaveClass("active");
+    expect(screen.getByRole("spinbutton", { name: /最小 60 日動能/ })).toHaveValue(0);
+    expect(screen.getAllByText("SIM-US-A")).toHaveLength(2);
+    expect(screen.getByText(/已勾選 1 檔示範候選/)).toBeInTheDocument();
+  });
+
+  it("smoothly clears demo state before presenting the formal research pool", async () => {
+    render(<SelectionWorkbench />);
+    fireEvent.click(screen.getByRole("button", { name: "開始正式研究" }));
+    expect(screen.getByRole("button", { name: "正在切換正式研究…" })).toBeDisabled();
+    await waitFor(() => expect(screen.getByRole("textbox", { name: /研究池代號/ })).toBeInTheDocument(), { timeout: 700 });
+    expect(screen.queryByText("SIM-US-A")).not.toBeInTheDocument();
   });
 
   it("does not hand off a self-selected ticker that conflicts with the selected market", () => {
