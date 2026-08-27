@@ -55,5 +55,23 @@ describe("AdvisorWorkbench", () => {
     expect(screen.getByRole("button", { name: /固定止盈，價格 125/ })).toBeInTheDocument();
     fireEvent.focus(screen.getByRole("button", { name: /移動停利起點，價格 90/ }));
     expect(screen.getByRole("tooltip")).toHaveTextContent("真正觸發門檻會依持有期間最高價上移");
+
+    const tradesBeforeSort = screen.getAllByText(/2020-01-03 · 加碼/).map(node => node.textContent);
+    const endingValueBeforeSort = screen.getAllByText("US$1,600")[0]?.textContent;
+    const contributedBeforeSort = screen.getAllByText("US$1,500")[0]?.textContent;
+    const sortModes = [
+      { value: "time", summary: "未完成持倉" },
+      { value: "pnl", summary: "交易結果" },
+      { value: "return", summary: "報酬率" },
+      { value: "drawdown", summary: "最大回撤" },
+    ];
+    sortModes.forEach(({ value, summary }) => {
+      fireEvent.change(screen.getByLabelText("策略事件書籤排序"), { target: { value } });
+      expect(screen.getAllByRole("button", { name: /出場 · 固定止損 · 2020-01-04/ }).length).toBeGreaterThan(0);
+      expect(screen.getAllByRole("button", { name: /跳轉至/ }).some(button => button.textContent?.includes(summary))).toBe(true);
+      expect(screen.getAllByText(/2020-01-03 · 加碼/).map(node => node.textContent)).toEqual(tradesBeforeSort);
+      expect(screen.getAllByText("US$1,600")[0]?.textContent).toBe(endingValueBeforeSort);
+      expect(screen.getAllByText("US$1,500")[0]?.textContent).toBe(contributedBeforeSort);
+    });
   });
 });

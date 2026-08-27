@@ -19,7 +19,9 @@ const visibleBounds = (total: number, start: number, end: number) => {
 type ActiveHint = { type: "marker"; item: CandleMarker; x: number; y: number } | { type: "line"; item: CandleReferenceLine; x: number; y: number };
 type WindowRange = { start: number; end: number };
 type ChartBookmark = { id: string; name: string; scope: string; startDate: string; endDate: string; visibleCount: number; mode: "latest" | "events" | "custom"; createdAt: string };
-type StrategyEventBookmark = { id: string; name: string; marker: CandleMarker; start: number; end: number; visibleCount: number };
+type StrategyEventSort = "time" | "pnl" | "return" | "drawdown";
+type StrategyEventMetrics = { pnl: number; returnPct: number; maxDrawdownPct: number; costBasis: number };
+type StrategyEventBookmark = { id: string; name: string; marker: CandleMarker; start: number; end: number; visibleCount: number; eventIndex: number; metrics: StrategyEventMetrics | null };
 const bookmarkStoragePrefix = "historical-investment-visualizer:kline-bookmarks:";
 
 export function CandlestickPanel({ points, markers = [], referenceLines = [], bookmarkScope }: { points: CandlePoint[]; markers?: CandleMarker[]; referenceLines?: CandleReferenceLine[]; bookmarkScope?: string }) {
@@ -39,17 +41,55 @@ export function CandlestickPanel({ points, markers = [], referenceLines = [], bo
   const [touchState, setTouchState] = useState<{ kind: "pan"; x: number; range: WindowRange } | { kind: "pinch"; distance: number; range: WindowRange } | null>(null);
   const [bookmarkName, setBookmarkName] = useState("");
   const [bookmarks, setBookmarks] = useState<ChartBookmark[]>([]);
-  const strategyEventBookmarks = useMemo<StrategyEventBookmark[]>(() => markers.flatMap((marker, index) => {
+  const [strategyEventSort, setStrategyEventSort] = useState<StrategyEventSort>("time");
+  const strategyEventBookmarks = useMemo<StrategyEventBookmark[]>(() => {
     const names: Partial<Record<CandleMarkerKind, string>> = { entry: "入場", add_on: "加碼", exit: "出場" };
-    const eventName = names[marker.kind];
-    const executionDate = marker.executionDate ?? marker.date;
-    const eventIndex = candles.findIndex(point => point.date === executionDate);
-    if (!eventName || eventIndex < 0) return [];
-    const start = Math.max(0, eventIndex - 20);
-    const end = Math.min(candles.length, eventIndex + 21);
-    const suffix = marker.kind === "exit" && marker.label ? ` · ${marker.label}` : "";
-    return [{ id: `strategy-event:${marker.id ?? `${executionDate}-${marker.kind}-${index}`}`, name: `${eventName}${suffix} · ${executionDate}`, marker: { ...marker, executionDate }, start, end, visibleCount: end - start }];
-  }), [markers, candles]);
+    const ordered = markers.map((marker, index) => ({ marker, index, executionDate: marker.executionDate ?? marker.date, eventIndex: candles.findIndex(point => point.date === (marker.executionDate ?? marker.date)) })).filter(item => item.eventIndex >= 0).sort((left, right) => left.eventIndex - right.eventIndex);
+    let costBasis = 0;
+    let quantity = 0;
+    let entryIndex: number | null = null;
+    const generated = ordered.flatMap(({ marker, index, executionDate, eventIndex }) => {
+      const eventName = names[marker.kind];
+      if (!eventName) return [];
+      const amount = marker.amount ?? ((marker.price ?? 0) * (marker.quantity ?? 0));
+      if (marker.kind === "entry") {
+        costBasis = amount;
+        quantity = marker.quantity ?? (marker.price ? amount / marker.price : 0);
+        entryIndex = eventIndex;
+      } else if (marker.kind === "add_on" && entryIndex !== null) {
+        costBasis += amount;
+        quantity += marker.quantity ?? (marker.price ? amount / marker.price : 0);
+      }
+      let metrics: StrategyEventMetrics | null = null;
+      if (marker.kind === "exit" && entryIndex !== null && costBasis > 0) {
+        const proceeds = amount || ((marker.price ?? 0) * quantity);
+        const interval = candles.slice(entryIndex, eventIndex + 1);
+        let peak = interval[0]?.close ?? 0;
+        const maxDrawdownPct = interval.reduce((worst, point) => {
+          peak = Math.max(peak, point.close);
+          return Math.min(worst, ((point.close / Math.max(0.000001, peak)) - 1) * 100);
+        }, 0);
+        metrics = { pnl: proceeds - costBasis, returnPct: ((proceeds / costBasis) - 1) * 100, maxDrawdownPct, costBasis };
+        costBasis = 0;
+        quantity = 0;
+        entryIndex = null;
+      }
+      const start = Math.max(0, eventIndex - 20);
+      const end = Math.min(candles.length, eventIndex + 21);
+      const suffix = marker.kind === "exit" && marker.label ? ` · ${marker.label}` : "";
+      return [{ id: `strategy-event:${marker.id ?? `${executionDate}-${marker.kind}-${index}`}`, name: `${eventName}${suffix} · ${executionDate}`, marker: { ...marker, executionDate }, start, end, visibleCount: end - start, eventIndex, metrics }];
+    });
+    const valueFor = (bookmark: StrategyEventBookmark) => strategyEventSort === "pnl" ? bookmark.metrics?.pnl : strategyEventSort === "return" ? bookmark.metrics?.returnPct : bookmark.metrics?.maxDrawdownPct;
+    return [...generated].sort((left, right) => {
+      if (strategyEventSort === "time") return left.eventIndex - right.eventIndex;
+      const leftValue = valueFor(left);
+      const rightValue = valueFor(right);
+      if (leftValue === undefined || leftValue === null) return rightValue === undefined || rightValue === null ? left.eventIndex - right.eventIndex : 1;
+      if (rightValue === undefined || rightValue === null) return -1;
+      const direction = strategyEventSort === "drawdown" ? 1 : -1;
+      return (leftValue - rightValue) * direction || left.eventIndex - right.eventIndex;
+    });
+  }, [markers, candles, strategyEventSort]);
 
   useEffect(() => {
     setRange(defaultRange);
@@ -186,6 +226,13 @@ export function CandlestickPanel({ points, markers = [], referenceLines = [], bo
     const next = [bookmark, ...bookmarks].slice(0, 12);
     if (persistBookmarks(next)) setRangeError(name === baseName ? `已將「${eventBookmark.name}」另存為個人視角。` : `同名書籤已保留；已另存為「${name}」。`);
   };
+  const eventMetricSummary = (bookmark: StrategyEventBookmark) => {
+    if (!bookmark.metrics) return "未完成持倉／無可計算指標";
+    if (strategyEventSort === "pnl") return `交易結果 ${bookmark.metrics.pnl >= 0 ? "+" : ""}${formatNumber(bookmark.metrics.pnl)}`;
+    if (strategyEventSort === "return") return `報酬率 ${bookmark.metrics.returnPct >= 0 ? "+" : ""}${formatNumber(bookmark.metrics.returnPct)}%`;
+    if (strategyEventSort === "drawdown") return `最大回撤 ${formatNumber(bookmark.metrics.maxDrawdownPct)}%`;
+    return `結果 ${bookmark.metrics.pnl >= 0 ? "+" : ""}${formatNumber(bookmark.metrics.pnl)} · 報酬 ${bookmark.metrics.returnPct >= 0 ? "+" : ""}${formatNumber(bookmark.metrics.returnPct)}% · 回撤 ${formatNumber(bookmark.metrics.maxDrawdownPct)}%`;
+  };
   const focusEvents = () => {
     const candidateIndex = hiddenEventIndexes.at(-1) ?? markers.map(marker => candles.findIndex(point => point.date === marker.date)).filter(index => index >= 0).at(-1);
     if (candidateIndex === undefined) return;
@@ -266,7 +313,7 @@ export function CandlestickPanel({ points, markers = [], referenceLines = [], bo
       <div className="kline-bookmark-create"><label>視角書籤<input aria-label="視角書籤名稱" value={bookmarkName} maxLength={32} placeholder="例如：財報後整理" onChange={event => setBookmarkName(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); saveBookmark(); } }} /></label><button type="button" onClick={saveBookmark}>儲存視角</button></div>
       {bookmarks.length ? <div className="kline-bookmark-list">{bookmarks.map(bookmark => <div key={bookmark.id}><button type="button" className="kline-bookmark-apply" onClick={() => applyBookmark(bookmark)} aria-label={`套用視角 ${bookmark.name}`}><strong>{bookmark.name}</strong><small>{bookmark.startDate} 至 {bookmark.endDate} · {bookmark.visibleCount} 根</small></button><button type="button" className="kline-bookmark-delete" onClick={() => deleteBookmark(bookmark)} aria-label={`刪除視角 ${bookmark.name}`}>刪除</button></div>)}</div> : <p className="kline-bookmark-empty">尚未儲存視角；書籤只保留此資料集的畫面偏好。</p>}
     </div>
-    <div className="kline-event-bookmarks" aria-label="策略事件自動書籤"><div><strong>策略事件書籤</strong><small>由目前回測交易產生，只在相同資料集顯示。</small></div>{strategyEventBookmarks.length ? <div className="kline-event-bookmark-list">{strategyEventBookmarks.map(bookmark => <div key={bookmark.id}><button type="button" className="kline-event-bookmark-apply" onClick={() => applyStrategyEventBookmark(bookmark)} aria-label={`跳轉至 ${bookmark.name}`}><strong>{bookmark.name}</strong><small>訊號 {bookmark.marker.signalDate ?? "—"} · 成交價 {bookmark.marker.price !== null && bookmark.marker.price !== undefined ? formatNumber(bookmark.marker.price) : "—"}</small></button><button type="button" className="kline-event-bookmark-save" onClick={() => saveStrategyEventBookmark(bookmark)} aria-label={`將 ${bookmark.name} 另存為個人視角`}>另存</button></div>)}</div> : <p className="kline-bookmark-empty">此資料集尚無可建立的策略事件書籤。</p>}</div>
+    <div className="kline-event-bookmarks" aria-label="策略事件自動書籤"><div><strong>策略事件書籤</strong><small>由目前回測交易產生，只在相同資料集顯示。</small></div>{strategyEventBookmarks.length ? <><label className="kline-event-sort">排序<select aria-label="策略事件書籤排序" value={strategyEventSort} onChange={event => setStrategyEventSort(event.target.value as StrategyEventSort)}><option value="time">時間順序</option><option value="pnl">交易結果</option><option value="return">報酬率</option><option value="drawdown">最大回撤</option></select></label><div className="kline-event-bookmark-list">{strategyEventBookmarks.map(bookmark => <div key={bookmark.id}><button type="button" className="kline-event-bookmark-apply" onClick={() => applyStrategyEventBookmark(bookmark)} aria-label={`跳轉至 ${bookmark.name}`}><strong>{bookmark.name}</strong><small>{eventMetricSummary(bookmark)} · 訊號 {bookmark.marker.signalDate ?? "—"} · 成交價 {bookmark.marker.price !== null && bookmark.marker.price !== undefined ? formatNumber(bookmark.marker.price) : "—"}</small></button><button type="button" className="kline-event-bookmark-save" onClick={() => saveStrategyEventBookmark(bookmark)} aria-label={`將 ${bookmark.name} 另存為個人視角`}>另存</button></div>)}</div></> : <p className="kline-bookmark-empty">此資料集尚無可建立的策略事件書籤。</p>}</div>
     <div className="kline-window-status" role="status">{sample[0].date} 至 {sample.at(-1)?.date} · {sample.length} 根日線{viewMode === "events" ? " · 交易事件焦點" : ""}</div>
     {rangeError && <p className="kline-range-error" role="alert">{rangeError}</p>}
     <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label="日線 K 棒圖" style={{ touchAction: "none" }} onWheel={handleWheel} onDoubleClick={handleDoubleClick} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={releasePointer} onPointerCancel={releasePointer} onTouchStart={handleTouchStart} onTouchMove={handleTouchMove} onTouchEnd={releaseTouch} onTouchCancel={releaseTouch} onMouseLeave={() => { setActiveHint(null); setDragState(null); }}>

@@ -137,4 +137,50 @@ describe("CandlestickPanel", () => {
     expect(screen.getByText("此資料集尚無可建立的策略事件書籤。")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: `套用視角 加碼 · ${addOn.executionDate} 視角` })).not.toBeInTheDocument();
   });
+
+  it("sorts completed strategy event bookmarks by trade result, return, and drawdown while keeping open events last", () => {
+    const sortedPoints = Array.from({ length: 100 }, (_, index) => {
+      const close = index < 24 ? 110 - index : index < 42 ? 86 + (index - 24) * 4 : index < 62 ? 150 + (index - 42) * 2 : 188 - (index - 62) * 3;
+      const date = new Date(Date.UTC(2022, 0, index + 1)).toISOString().slice(0, 10);
+      return { date, open: close - 1, high: close + 2, low: close - 3, close };
+    });
+    const firstEntry = { id: "first-entry", date: sortedPoints[10]?.date ?? "", executionDate: sortedPoints[10]?.date ?? "", price: 100, quantity: 10, amount: 1000, label: "買進", kind: "entry" as const };
+    const firstAdd = { id: "first-add", date: sortedPoints[20]?.date ?? "", executionDate: sortedPoints[20]?.date ?? "", price: 90, quantity: 5, amount: 450, label: "加碼", kind: "add_on" as const };
+    const profitableExit = { id: "profit-exit", date: sortedPoints[35]?.date ?? "", executionDate: sortedPoints[35]?.date ?? "", price: 130, quantity: 15, amount: 1950, label: "固定止盈", kind: "exit" as const };
+    const secondEntry = { id: "second-entry", date: sortedPoints[50]?.date ?? "", executionDate: sortedPoints[50]?.date ?? "", price: 160, quantity: 10, amount: 1600, label: "買進", kind: "entry" as const };
+    const losingExit = { id: "loss-exit", date: sortedPoints[75]?.date ?? "", executionDate: sortedPoints[75]?.date ?? "", price: 135, quantity: 10, amount: 1350, label: "固定止損", kind: "exit" as const };
+    const openEntry = { id: "open-entry", date: sortedPoints[85]?.date ?? "", executionDate: sortedPoints[85]?.date ?? "", price: 125, quantity: 8, amount: 1000, label: "買進", kind: "entry" as const };
+    const markers = [firstEntry, firstAdd, profitableExit, secondEntry, losingExit, openEntry];
+    const originalPoints = JSON.stringify(sortedPoints);
+    const originalMarkers = JSON.stringify(markers);
+    render(<CandlestickPanel points={sortedPoints} markers={markers} bookmarkScope="advisor:AAPL:sorting" />);
+    const labels = () => screen.getAllByRole("button", { name: /跳轉至/ }).map(button => button.getAttribute("aria-label"));
+    expect(labels()).toEqual([
+      `跳轉至 入場 · ${firstEntry.executionDate}`,
+      `跳轉至 加碼 · ${firstAdd.executionDate}`,
+      `跳轉至 出場 · 固定止盈 · ${profitableExit.executionDate}`,
+      `跳轉至 入場 · ${secondEntry.executionDate}`,
+      `跳轉至 出場 · 固定止損 · ${losingExit.executionDate}`,
+      `跳轉至 入場 · ${openEntry.executionDate}`,
+    ]);
+    const beforeSort = screen.getByRole("status").textContent;
+    fireEvent.change(screen.getByLabelText("策略事件書籤排序"), { target: { value: "pnl" } });
+    expect(labels().slice(0, 2)).toEqual([`跳轉至 出場 · 固定止盈 · ${profitableExit.executionDate}`, `跳轉至 出場 · 固定止損 · ${losingExit.executionDate}`]);
+    expect(labels().at(-1)).toBe(`跳轉至 入場 · ${openEntry.executionDate}`);
+    expect(screen.getByText(/交易結果 \+500/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("策略事件書籤排序"), { target: { value: "return" } });
+    expect(labels().slice(0, 2)).toEqual([`跳轉至 出場 · 固定止盈 · ${profitableExit.executionDate}`, `跳轉至 出場 · 固定止損 · ${losingExit.executionDate}`]);
+    expect(screen.getByText(/報酬率 \+34.48%/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("策略事件書籤排序"), { target: { value: "drawdown" } });
+    expect(labels().slice(0, 2)).toEqual([`跳轉至 出場 · 固定止損 · ${losingExit.executionDate}`, `跳轉至 出場 · 固定止盈 · ${profitableExit.executionDate}`]);
+    expect(screen.getAllByText(/最大回撤/).length).toBeGreaterThan(1);
+    expect(screen.getByRole("status").textContent).toBe(beforeSort);
+    expect(JSON.stringify(sortedPoints)).toBe(originalPoints);
+    expect(JSON.stringify(markers)).toBe(originalMarkers);
+    fireEvent.click(screen.getByRole("button", { name: `將 出場 · 固定止盈 · ${profitableExit.executionDate} 另存為個人視角` }));
+    expect(screen.getByRole("button", { name: `套用視角 出場 · 固定止盈 · ${profitableExit.executionDate} 視角` })).toBeInTheDocument();
+    cleanup();
+    render(<CandlestickPanel points={sortedPoints} markers={markers} bookmarkScope="advisor:MSFT:sorting" />);
+    expect(screen.queryByRole("button", { name: `套用視角 出場 · 固定止盈 · ${profitableExit.executionDate} 視角` })).not.toBeInTheDocument();
+  });
 });
