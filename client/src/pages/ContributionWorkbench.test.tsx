@@ -28,6 +28,18 @@ describe("ContributionWorkbench", () => {
     expect(screen.getByRole("option", { name: "特定事件投入" })).toBeInTheDocument();
     expect(screen.getByText("投資結果，先拆回現金流。 ".trim())).toBeInTheDocument();
   });
+  it("explains the cash-flow example and blocks a zero contribution amount", () => {
+    useQueryMock.mockReturnValue({ data: undefined, isFetching: false, error: null });
+    render(<ContributionWorkbench />);
+    expect(screen.getByRole("complementary", { name: /先分清本金、規則與報酬的新手操作指引/ })).toBeInTheDocument();
+    expect(screen.getAllByText("改動後會怎樣：").length).toBeGreaterThan(0);
+    fireEvent.change(screen.getByLabelText("首筆金額"), { target: { value: "0" } });
+    expect(screen.getByRole("alert")).toHaveTextContent(/首筆金額必須至少為 1/);
+    expect(screen.getByRole("button", { name: "重播投入計畫" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /載入教學範例/ }));
+    expect(screen.getByLabelText("首筆金額")).toHaveValue(10000);
+    expect(screen.getByRole("button", { name: "重播投入計畫" })).toBeEnabled();
+  });
   it("displays continuous and no-additional-contribution values separately", () => {
     useQueryMock.mockReturnValue({ data: result, isFetching: false, error: null });
     render(<ContributionWorkbench />);

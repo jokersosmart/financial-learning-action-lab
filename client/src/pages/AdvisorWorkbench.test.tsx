@@ -24,6 +24,17 @@ describe("AdvisorWorkbench", () => {
     expect(screen.getByText("加碼回檔門檻（%）")).toBeInTheDocument();
     expect(screen.getByText("每次加碼金額")).toBeInTheDocument();
   });
+  it("provides an explainable example and blocks an invalid drawdown constraint", () => {
+    useQueryMock.mockReturnValue({ data: undefined, isFetching: false, error: null });
+    render(<AdvisorWorkbench />);
+    expect(screen.getByRole("complementary", { name: /第一次設定策略，先把風險寫成規則的新手操作指引/ })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("可承受回撤（%）"), { target: { value: "2" } });
+    expect(screen.getByRole("alert")).toHaveTextContent(/可承受回撤須在 5%–80% 間/);
+    expect(screen.getByRole("button", { name: "執行策略回測" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /載入教學範例/ }));
+    expect(screen.getByLabelText("可承受回撤（%）")).toHaveValue(25);
+    expect(screen.getByRole("button", { name: "執行策略回測" })).toBeEnabled();
+  });
   it("imports the documented JSON strategy fields into the visible rule summary", () => {
     useQueryMock.mockReturnValue({ data: undefined, isFetching: false, error: null });
     render(<AdvisorWorkbench />);

@@ -43,6 +43,22 @@ describe("StrategyWorkbench", () => {
     expect(screen.getByText(/訊號日的下一個交易日成交/)).toBeInTheDocument();
   });
 
+  it("provides a rule-first teaching example and blocks an invalid moving-average relationship", () => {
+    render(<StrategyWorkbench />);
+
+    expect(screen.getByRole("complementary", { name: /先用範例學會讀策略的新手操作指引/ })).toBeInTheDocument();
+    expect(screen.getAllByText(/存活者偏誤/).length).toBeGreaterThan(0);
+    fireEvent.change(screen.getByLabelText("短均線"), { target: { value: "60" } });
+    fireEvent.change(screen.getByLabelText("長均線"), { target: { value: "20" } });
+    expect(screen.getByRole("alert")).toHaveTextContent(/短均線必須小於長均線/);
+    expect(screen.getByRole("button", { name: "重播這組策略" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: /載入教學範例/ }));
+    expect(screen.getByLabelText("短均線")).toHaveValue(20);
+    expect(screen.getByLabelText("長均線")).toHaveValue(60);
+    expect(screen.getByRole("button", { name: "重播這組策略" })).toBeEnabled();
+  });
+
   it("renders the monthly short-average rule with its own result title and disclosure", async () => {
     render(<StrategyWorkbench />);
     fireEvent.click(screen.getByRole("button", { name: "重播這組策略" }));

@@ -11,6 +11,7 @@ import {
 import { AlertCircle, ArrowDownRight, ArrowUpRight, BarChart3, CalendarClock, ClipboardCheck, Download, Pause, Play, RefreshCcw, ShieldCheck, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CandlestickPanel } from "@/components/CandlestickPanel";
+import { InputGuardrail, ResearchFieldGuide } from "@/components/ResearchFieldGuide";
 import { trpc } from "@/lib/trpc";
 import { Link } from "wouter";
 
@@ -178,9 +179,17 @@ export default function Home() {
   const visiblePoints = useMemo(() => data?.simulation.points.slice(0, playhead + 1) ?? [], [data, playhead]);
   const activePoint = visiblePoints.at(-1) ?? data?.simulation.points[0];
   const currency = data?.asset.quoteCurrency ?? form.investmentCurrency;
+  const formIssue = useMemo(() => {
+    if (!form.ticker.trim()) return "請輸入明確交易所代號；公司名稱不足以建立可重現研究。";
+    if (!form.purchaseDate || form.purchaseDate > new Date().toISOString().slice(0, 10)) return "買入日期必須是今天以前的日期，系統才能檢查歷史路徑。";
+    if (!Number.isFinite(form.initialAmount) || form.initialAmount < 1) return "一次投入金額必須至少為 1，且不能留白或輸入非數字。";
+    if (!Number.isFinite(form.transactionCostBps) || form.transactionCostBps < 0 || form.transactionCostBps > 10_000) return "交易成本須介於 0 到 10,000 bps；100 bps 等於 1%。";
+    return null;
+  }, [form]);
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
+    if (formIssue) return;
     setSubmittedForm({ ...form, ticker: form.ticker.trim().toUpperCase(), benchmarkTicker: form.benchmarkTicker.trim().toUpperCase() });
   };
 
@@ -212,20 +221,27 @@ export default function Home() {
             <h2>設定一個可重現的假設</h2>
             <p>我們不會補造資料。遇到停牌、缺口、幣別不一致或無效日期，會直接說明原因。</p>
           </div>
+          <ResearchFieldGuide title="第一次操作，先理解這四個數字" summary="先用下方預設範例走一遍。改動任一欄位，都是在改寫問題本身，而不是在替你預測未來。" items={[
+            { label: "股票代號", example: "AAPL（美股）", why: "用來鎖定可驗證的單一歷史資料來源。", impact: "換代號會換掉整條價格、公司行動與幣別路徑。", guardrail: "請輸入交易所代號，不用公司名稱猜測。" },
+            { label: "買入日期", example: "2010-01-04", why: "定義「如果當天買入」的起點。", impact: "日期不同，買入價、持有天數與後續最大回撤都會不同。", guardrail: "系統會以可取得的下一個交易日對齊。" },
+            { label: "一次投入金額", example: "10,000 USD", why: "決定反事實情境的本金與可買股數。", impact: "它改變金額損益，不會讓報酬率本身變高。", guardrail: "這是研究本金，不代表適合投入的金額。" },
+            { label: "報酬基準", example: "價格報酬", why: "決定是否以 adjusted close 代理股利再投資。", impact: "切換後常會改變期末價值與報酬，兩種口徑不可混看。" },
+          ]} />
           <form onSubmit={submit} className="scenario-form">
+            <Button type="button" variant="outline" className="load-example" onClick={() => { setForm(initialForm); setSubmittedForm(null); }}>載入教學範例：AAPL／2010-01-04／10,000 USD</Button>
             <label>
               <span>股票代號</span>
-              <input value={form.ticker} onChange={event => setForm({ ...form, ticker: event.target.value })} placeholder="例如 AAPL、2330.TW、BTC-USD" required />
+              <input aria-label="股票代號" value={form.ticker} onChange={event => setForm({ ...form, ticker: event.target.value })} placeholder="例如 AAPL、2330.TW、BTC-USD" required />
               <small>美股／ETF：AAPL；臺股上市／上櫃：2330.TW／6488.TWO；加密：BTC-USD。期貨需先具備合約乘數、保證金與展期規格。</small>
             </label>
             <div className="form-grid">
               <label>
                 <span>買入日期</span>
-                <input type="date" value={form.purchaseDate} onChange={event => setForm({ ...form, purchaseDate: event.target.value })} required />
+                <input aria-label="買入日期" type="date" value={form.purchaseDate} onChange={event => setForm({ ...form, purchaseDate: event.target.value })} required />
               </label>
               <label>
                 <span>投入幣別</span>
-                <select value={form.investmentCurrency} onChange={event => setForm({ ...form, investmentCurrency: event.target.value })}>
+                <select aria-label="投入幣別" value={form.investmentCurrency} onChange={event => setForm({ ...form, investmentCurrency: event.target.value })}>
                   <option value="USD">USD</option>
                   <option value="HKD">HKD</option>
                   <option value="TWD">TWD</option>
@@ -236,7 +252,7 @@ export default function Home() {
             </div>
             <label>
               <span>一次投入金額</span>
-              <input type="number" min="1" step="1" value={form.initialAmount} onChange={event => setForm({ ...form, initialAmount: Number(event.target.value) })} required />
+              <input aria-label="初始投入金額" type="number" min="1" step="1" value={form.initialAmount} onChange={event => setForm({ ...form, initialAmount: Number(event.target.value) })} required />
             </label>
             <label>
               <span>持有規則</span>
@@ -249,12 +265,13 @@ export default function Home() {
               <label className="radio-line"><input type="radio" checked={form.returnBasis === "total_return"} onChange={() => setForm({ ...form, returnBasis: "total_return" })} /> <span><strong>股利再投資總報酬</strong><small>以 adjusted close 作為代理。</small></span></label>
             </fieldset>
             <details className="advanced-options">
-              <summary>進階假設</summary>
-              <label><span>指定大盤基準</span><input value={form.benchmarkTicker} onChange={event => setForm({ ...form, benchmarkTicker: event.target.value })} placeholder="例如 ^GSPC" /></label>
-              <label><span>一次性交易成本（bps）</span><input type="number" min="0" max="10000" value={form.transactionCostBps} onChange={event => setForm({ ...form, transactionCostBps: Number(event.target.value) })} /></label>
-              <label className="check-line"><input type="checkbox" checked={form.allowFractionalShares} onChange={event => setForm({ ...form, allowFractionalShares: event.target.checked })} /> 允許零股反事實假設</label>
+              <summary>進階假設：成本、基準與零股會如何改變解讀？</summary>
+              <label><span>指定大盤基準</span><input value={form.benchmarkTicker} onChange={event => setForm({ ...form, benchmarkTicker: event.target.value })} placeholder="例如 ^GSPC" /><small>範例：^GSPC。它只供同期歷史比較，並不證明你的策略優於市場。</small></label>
+              <label><span>一次性交易成本（bps）</span><input type="number" min="0" max="10000" value={form.transactionCostBps} onChange={event => setForm({ ...form, transactionCostBps: Number(event.target.value) })} /><small>範例：10 bps = 0.10%。成本會先扣掉可買本金，因此可能降低期末價值。</small></label>
+              <label className="check-line"><input type="checkbox" checked={form.allowFractionalShares} onChange={event => setForm({ ...form, allowFractionalShares: event.target.checked })} /> 允許零股反事實假設 <small>開啟時本金可按比例買入；關閉時剩餘現金不會自動再投入。</small></label>
             </details>
-            <Button type="submit" className="primary-action" disabled={preview.isFetching}>{preview.isFetching ? <RefreshCcw className="spin" size={17} /> : "開始重播歷史路徑"}</Button>
+            <InputGuardrail message={formIssue} />
+            <Button type="submit" className="primary-action" disabled={preview.isFetching || !!formIssue}>{preview.isFetching ? <RefreshCcw className="spin" size={17} /> : "開始重播歷史路徑"}</Button>
           </form>
         </aside>
 

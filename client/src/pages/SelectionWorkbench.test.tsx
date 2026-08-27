@@ -374,6 +374,18 @@ describe("guided selection workbench", () => {
     expect(screenQueryMock.mock.calls.every(([, options]) => (options as { enabled: boolean }).enabled === false)).toBe(true);
   });
 
+  it("explains the default selection path and blocks a cross-market formal research pool before querying", async () => {
+    render(<SelectionWorkbench />);
+    expect(screen.getByRole("complementary", { name: /新手先走這三步，不必先懂所有術語的新手操作指引/ })).toBeInTheDocument();
+    expect(screen.getAllByText("改動後會怎樣：").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "開始正式研究" }));
+    fireEvent.click(screen.getByRole("button", { name: "清除示範並開始研究" }));
+    await waitFor(() => expect(screen.getByLabelText(/研究池代號/)).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText(/研究池代號/), { target: { value: "2330.TW" } });
+    expect(screen.getByRole("alert")).toHaveTextContent(/不符合目前 美股/);
+    expect(screenQueryMock.mock.calls.every(([, options]) => (options as { enabled: boolean }).enabled === false)).toBe(true);
+  });
+
   it("does not hand off a self-selected ticker that conflicts with the selected market", () => {
     render(<SelectionWorkbench />);
     fireEvent.click(screen.getByRole("button", { name: /自選＋AI 協助/ }));

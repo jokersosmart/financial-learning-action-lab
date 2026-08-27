@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowUpRight, BarChart3, Pause, Play, ShieldAlert, Sparkles,
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { CandlestickPanel } from "@/components/CandlestickPanel";
+import { InputGuardrail, ResearchFieldGuide } from "@/components/ResearchFieldGuide";
 import { trpc } from "@/lib/trpc";
 
 type ReturnBasis = "price" | "total_return";
@@ -125,11 +126,21 @@ export default function StrategyWorkbench() {
     const tradeMarkers = data.strategy.trades.filter(trade => trade.ticker === klineTicker).map(trade => ({ date: trade.executionDate, label: trade.side === "BUY" ? "策略買進" : "策略賣出", kind: trade.side === "BUY" ? "entry" as const : "exit" as const }));
     return [...signalMarkers, ...tradeMarkers];
   }, [data, klineTicker]);
+  const formIssue = useMemo(() => {
+    const input = asInput(form);
+    if (input.universeTickers.length === 0 || input.universeTickers.length > 5) return "股票池需為 1–5 檔以逗號分隔的明確代號；本工具不會由名稱猜測標的。";
+    if (!form.startDate || form.startDate > new Date().toISOString().slice(0, 10)) return "回測開始日必須是今天以前的日期。";
+    if (!Number.isFinite(form.initialAmount) || form.initialAmount < 1) return "初始本金必須至少為 1。金額會改變資產規模，不會讓策略報酬率變高。";
+    if (!Number.isFinite(form.momentumLookback) || form.momentumLookback < 20 || form.momentumLookback > 252) return "動能天數須在 20–252 個交易日之間。";
+    if (!Number.isFinite(form.shortMaWindow) || !Number.isFinite(form.longMaWindow) || form.shortMaWindow < 5 || form.longMaWindow < 20 || form.shortMaWindow >= form.longMaWindow) return "短均線必須小於長均線（例如 20 < 60），否則趨勢規則沒有清楚的快慢差異。";
+    if (!Number.isFinite(form.transactionCostBps) || form.transactionCostBps < 0 || form.transactionCostBps > 500) return "單次成本須介於 0–500 bps；100 bps 等於 1%。";
+    return null;
+  }, [form]);
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     const tickers = asInput(form).universeTickers;
-    if (tickers.length === 0 || tickers.length > 5 || form.shortMaWindow >= form.longMaWindow) return;
+    if (formIssue || tickers.length === 0 || tickers.length > 5 || form.shortMaWindow >= form.longMaWindow) return;
     setSubmitted({ ...form, universeText: tickers.join(", "), benchmarkTicker: form.benchmarkTicker.trim().toUpperCase() });
   };
 
@@ -151,12 +162,21 @@ export default function StrategyWorkbench() {
           <p className="section-kicker">01 / 規則</p>
           <h2>先寫下規則，<br />再看它走過什麼。</h2>
           <p className="strategy-intro">預設以「趨、避、吉、凶」轉成月度輪動：60 日動能排序、股價站上 20／60 日均線才持有；你可調整再平衡與出場紀律。</p>
+          <ResearchFieldGuide title="先用範例學會讀策略" summary="預設範例不是推薦清單，而是一組用來理解「規則先於績效」的歷史研究假設。" items={[
+            { label: "股票池", example: "AAPL, MSFT, NVDA, AMZN, META", why: "界定策略每次可比較的候選集合。", impact: "換股票池可能改變入選、換手與結果；現存池仍有存活者偏誤。", guardrail: "最多 5 檔，請以明確代號輸入。" },
+            { label: "回測開始日與本金", example: "2018-01-02／10,000 USD", why: "定義資料觀察起點與資產規模。", impact: "日期改變可用資料與暖機期；本金只影響金額，不改變同一策略的比例報酬。" },
+            { label: "動能與均線", example: "60 日動能、20／60 日均線", why: "用來定義趨勢符合與候選排序。", impact: "回看越短通常換手更頻繁；短均線必須小於長均線才有快慢訊號。", guardrail: "這些是可檢查規則，不是預測參數。" },
+            { label: "再平衡與出場", example: "每月／跌破短均線", why: "決定何時重新選股與何時轉為現金。", impact: "頻率與出場會影響交易次數、成本與回撤，不可只挑終值較高的組合。" },
+            { label: "單次成本", example: "10 bps = 0.10%", why: "保留交易摩擦，避免把理想成交當成可實現績效。", impact: "提高成本會在每次交易扣減資產，因此常降低淨值。" },
+          ]} />
           <form onSubmit={submit} className="scenario-form strategy-form">
-            <label><span>股票池（最多 5 檔）</span><input value={form.universeText} onChange={event => setForm({ ...form, universeText: event.target.value })} placeholder="例如 AAPL, MSFT, NVDA" required /><small>目前以自訂現存代號回測，可能有存活者偏誤。</small></label>
-            <div className="form-grid"><label><span>回測開始日</span><input type="date" value={form.startDate} onChange={event => setForm({ ...form, startDate: event.target.value })} required /></label><label><span>初始本金</span><input type="number" min="1" value={form.initialAmount} onChange={event => setForm({ ...form, initialAmount: Number(event.target.value) })} required /></label></div>
+            <Button type="button" variant="outline" className="load-example" onClick={() => { setForm(initialForm); setSubmitted(null); }}>載入教學範例：5 檔股票池／60 日動能／20-60 日均線</Button>
+            <label><span>股票池（最多 5 檔）</span><input value={form.universeText} onChange={event => setForm({ ...form, universeText: event.target.value })} placeholder="例如 AAPL, MSFT, NVDA" required /><small>範例：AAPL, MSFT, NVDA。只接受你自行定義的現存代號，因此可能有存活者偏誤。</small></label>
+            <div className="form-grid"><label><span>回測開始日</span><input aria-label="回測開始日" type="date" value={form.startDate} onChange={event => setForm({ ...form, startDate: event.target.value })} required /><small>範例：2018-01-02；日期改變也會改變暖機期與可檢查資料。</small></label><label><span>初始本金</span><input aria-label="初始本金" type="number" min="1" value={form.initialAmount} onChange={event => setForm({ ...form, initialAmount: Number(event.target.value) })} required /><small>範例：10,000 USD；僅改變金額尺度。</small></label></div>
             <fieldset className="basis-fieldset"><legend>回測基準</legend><label className="radio-line"><input type="radio" checked={form.returnBasis === "price"} onChange={() => setForm({ ...form, returnBasis: "price" })} /><span><strong>價格報酬</strong><small>不將股利再投資。</small></span></label><label className="radio-line"><input type="radio" checked={form.returnBasis === "total_return"} onChange={() => setForm({ ...form, returnBasis: "total_return" })} /><span><strong>總報酬代理</strong><small>adjusted close 作為股利再投資代理。</small></span></label></fieldset>
-            <details className="advanced-options" open><summary>策略參數與成本</summary><div className="form-grid"><label><span>動能天數</span><input type="number" min="20" max="252" value={form.momentumLookback} onChange={event => setForm({ ...form, momentumLookback: Number(event.target.value) })} /></label><label><span>短均線</span><input type="number" min="5" max="120" value={form.shortMaWindow} onChange={event => setForm({ ...form, shortMaWindow: Number(event.target.value) })} /></label></div><div className="form-grid"><label><span>長均線</span><input type="number" min="20" max="252" value={form.longMaWindow} onChange={event => setForm({ ...form, longMaWindow: Number(event.target.value) })} /></label><label><span>單次成本（bps）</span><input type="number" min="0" max="500" value={form.transactionCostBps} onChange={event => setForm({ ...form, transactionCostBps: Number(event.target.value) })} /></label></div><div className="form-grid"><label><span>再平衡頻率</span><select value={form.rebalanceFrequency} onChange={event => setForm({ ...form, rebalanceFrequency: event.target.value as StrategyForm["rebalanceFrequency"] })}><option value="monthly">每月</option><option value="quarterly">每季</option></select></label><label><span>出場規則</span><select value={form.exitRule} onChange={event => setForm({ ...form, exitRule: event.target.value as StrategyForm["exitRule"] })}><option value="short_ma">跌破短均線轉現金</option><option value="rebalance_only">持有至下次再平衡</option></select></label></div><label><span>比較基準</span><input value={form.benchmarkTicker} onChange={event => setForm({ ...form, benchmarkTicker: event.target.value })} /></label></details>
-            <Button type="submit" className="primary-action" disabled={preview.isFetching || form.shortMaWindow >= form.longMaWindow}>{preview.isFetching ? <TimerReset className="spin" size={17} /> : "重播這組策略"}</Button>
+            <details className="advanced-options"><summary>進階假設：這些數字會改變交易頻率與成本</summary><div className="form-grid"><label><span>動能天數</span><input aria-label="動能天數" type="number" min="20" max="252" value={form.momentumLookback} onChange={event => setForm({ ...form, momentumLookback: Number(event.target.value) })} /><small>範例：60。較短會更快反應，也可能增加訊號變動。</small></label><label><span>短均線</span><input aria-label="短均線" type="number" min="5" max="120" value={form.shortMaWindow} onChange={event => setForm({ ...form, shortMaWindow: Number(event.target.value) })} /><small>範例：20。快線用來判斷近期趨勢。</small></label></div><div className="form-grid"><label><span>長均線</span><input aria-label="長均線" type="number" min="20" max="252" value={form.longMaWindow} onChange={event => setForm({ ...form, longMaWindow: Number(event.target.value) })} /><small>範例：60。必須大於短均線，才可提供較慢的趨勢背景。</small></label><label><span>單次成本（bps）</span><input aria-label="單次成本" type="number" min="0" max="500" value={form.transactionCostBps} onChange={event => setForm({ ...form, transactionCostBps: Number(event.target.value) })} /><small>範例：10 bps = 0.10%。每次交易會扣減淨值。</small></label></div><div className="form-grid"><label><span>再平衡頻率</span><select aria-label="再平衡頻率" value={form.rebalanceFrequency} onChange={event => setForm({ ...form, rebalanceFrequency: event.target.value as StrategyForm["rebalanceFrequency"] })}><option value="monthly">每月</option><option value="quarterly">每季</option></select><small>每月檢查更頻繁；每季可能降低換手，但不代表較佳。</small></label><label><span>出場規則</span><select aria-label="出場規則" value={form.exitRule} onChange={event => setForm({ ...form, exitRule: event.target.value as StrategyForm["exitRule"] })}><option value="short_ma">跌破短均線轉現金</option><option value="rebalance_only">持有至下次再平衡</option></select><small>選擇會直接改變何時賣出與持有期間。</small></label></div><label><span>比較基準</span><input aria-label="比較基準" value={form.benchmarkTicker} onChange={event => setForm({ ...form, benchmarkTicker: event.target.value })} /><small>範例：^GSPC。它只供同期對照，並非適用性評估。</small></label></details>
+            <InputGuardrail message={formIssue} />
+            <Button type="submit" className="primary-action" disabled={preview.isFetching || !!formIssue}>{preview.isFetching ? <TimerReset className="spin" size={17} /> : "重播這組策略"}</Button>
           </form>
         </aside>
 

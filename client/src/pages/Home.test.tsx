@@ -131,6 +131,20 @@ describe("Historical Investment Visualizer Home", () => {
     expect(screen.getByRole("link", { name: /資金條件、止損與出場規則/ })).toHaveAttribute("href", "/advisor");
   });
 
+  it("explains the default scenario and blocks an invalid amount before starting a historical query", () => {
+    render(<Home />);
+
+    expect(screen.getByRole("complementary", { name: /第一次操作，先理解這四個數字的新手操作指引/ })).toBeInTheDocument();
+    expect(screen.getAllByText("改動後會怎樣：").length).toBeGreaterThan(0);
+    fireEvent.change(screen.getByLabelText("初始投入金額"), { target: { value: "0" } });
+    expect(screen.getByRole("alert")).toHaveTextContent(/一次投入金額必須至少為 1/);
+    expect(screen.getByRole("button", { name: "開始重播歷史路徑" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: /載入教學範例/ }));
+    expect(screen.getByLabelText("初始投入金額")).toHaveValue(10000);
+    expect(screen.getByRole("button", { name: "開始重播歷史路徑" })).toBeEnabled();
+  });
+
   it("switches from net value to validated OHLC candlesticks when the source provides a complete candle", async () => {
     useQueryMock.mockImplementation(() => ({ data: ohlcPreviewData, isFetching: false, error: null }));
     render(<Home />);
