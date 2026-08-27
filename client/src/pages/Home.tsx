@@ -134,7 +134,10 @@ function CandlestickChart({ points }: { points: Array<{ date: string; open?: num
 }
 
 export default function Home() {
-  const [form, setForm] = useState<FormState>(initialForm);
+  const [form, setForm] = useState<FormState>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return { ...initialForm, ticker: params.get("ticker")?.toUpperCase() || initialForm.ticker, investmentCurrency: params.get("currency")?.toUpperCase() || initialForm.investmentCurrency };
+  });
   const [submittedForm, setSubmittedForm] = useState<FormState | null>(null);
   const [playhead, setPlayhead] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -257,7 +260,7 @@ export default function Home() {
 
         <section className="results-panel" aria-live="polite">
           {!data && !preview.isFetching && !preview.error && (
-            <div className="empty-state"><div className="empty-orbit" /><p className="section-kicker">02 / 路徑</p><h2>設定條件後，<br />讓時間自己展開。</h2><p>下方先以不含市場數據的動畫示意說明互動效果；提交情境後，才會用可驗證的歷史日線重播路徑。</p><DemoTimeline /><div className="research-links"><Link href="/strategy" className="strategy-link"><BarChart3 size={16} />選股、趨勢與策略回測</Link><Link href="/contributions" className="strategy-link"><CalendarClock size={16} />一次性、定期與事件投入</Link><Link href="/advisor" className="strategy-link"><ClipboardCheck size={16} />資金條件、止損與出場規則</Link></div></div>
+            <div className="empty-state"><div className="empty-orbit" /><p className="section-kicker">02 / 路徑</p><h2>設定條件後，<br />讓時間自己展開。</h2><p>下方先以不含市場數據的動畫示意說明互動效果；提交情境後，才會用可驗證的歷史日線重播路徑。</p><DemoTimeline /><div className="research-links"><Link href="/selection" className="strategy-link"><Sparkles size={16} />從市場、商品與篩選開始選股</Link><Link href="/strategy" className="strategy-link"><BarChart3 size={16} />選股、趨勢與策略回測</Link><Link href="/contributions" className="strategy-link"><CalendarClock size={16} />一次性、定期與事件投入</Link><Link href="/advisor" className="strategy-link"><ClipboardCheck size={16} />資金條件、止損與出場規則</Link></div></div>
           )}
           {preview.isFetching && <div className="loading-state"><RefreshCcw className="spin" size={24} /><p>正在取得可驗證的歷史資料與公司行動…</p></div>}
           {preview.error && <div className="error-state"><AlertCircle size={23} /><div><strong>這個情境目前無法可信重現</strong><p>{preview.error.message}</p></div></div>}

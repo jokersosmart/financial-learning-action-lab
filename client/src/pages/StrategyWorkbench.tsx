@@ -73,7 +73,10 @@ function compactNumber(value: number) {
 }
 
 export default function StrategyWorkbench() {
-  const [form, setForm] = useState<StrategyForm>(initialForm);
+  const [form, setForm] = useState<StrategyForm>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return { ...initialForm, universeText: params.get("tickers")?.toUpperCase() || initialForm.universeText, investmentCurrency: params.get("currency")?.toUpperCase() || initialForm.investmentCurrency };
+  });
   const [submitted, setSubmitted] = useState<StrategyForm | null>(null);
   const [playhead, setPlayhead] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);

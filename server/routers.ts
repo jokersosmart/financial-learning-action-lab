@@ -7,6 +7,7 @@ import { createSimulationPreview } from "./simulationEngine";
 import { createStrategyPreview } from "./strategyEngine";
 import { createContributionPreview } from "./contributionEngine";
 import { createAdvisorPreview } from "./advisorEngine";
+import { assistSelection, screenCandidates } from "./selectionEngine";
 
 const simulationInputSchema = z.object({
   ticker: z.string().trim().min(1).max(16).transform(value => value.toUpperCase()),
@@ -85,6 +86,15 @@ const advisorInputSchema = z.object({
   exitPriority: z.array(z.enum(["stop_loss", "trailing_stop", "take_profit", "time_stop"])).min(1).max(4),
 }).refine(input => new Set(input.exitPriority).size === input.exitPriority.length, { message: "出場優先順序不得重複。", path: ["exitPriority"] }).refine(input => input.profile.capitalBudget >= input.initialAmount, { message: "資金總預算不得小於首筆投入。", path: ["profile", "capitalBudget"] });
 
+const selectionMarketSchema = z.enum(["us", "tw", "hk"]);
+const selectionInstrumentSchema = z.enum(["stock", "stock_futures", "futures"]);
+const selectionFiltersSchema = z.object({
+  minMomentumPct: z.number().finite().min(-0.99).max(10),
+  requireAboveLongMa: z.boolean(),
+  minAverageVolume: z.number().finite().min(0).max(10_000_000_000),
+  maxCandidates: z.number().int().min(1).max(10),
+});
+
 function translateSimulationError(error: unknown) {
   const message = error instanceof Error ? error.message : "UNKNOWN";
   if (message === "OUT_OF_RANGE") return new Error("輸入日期晚於可取得的歷史資料範圍，無法建立可信模擬。");
@@ -148,6 +158,10 @@ export const appRouter = router({
         throw translateSimulationError(error);
       }
     }),
+  }),
+  selection: router({
+    assist: publicProcedure.input(z.object({ intent: z.string().trim().min(1).max(800) })).mutation(async ({ input }) => assistSelection(input.intent)),
+    screen: publicProcedure.input(z.object({ market: selectionMarketSchema, instrument: selectionInstrumentSchema, tickers: z.array(z.string().trim().min(1).max(16)).min(1).max(10), filters: selectionFiltersSchema })).query(async ({ input }) => screenCandidates(input)),
   }),
 });
 

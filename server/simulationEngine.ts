@@ -25,7 +25,7 @@ export type NormalizedChart = {
   points: MarketPoint[];
   actions: CorporateAction[];
   missingObservationCount: number;
-  marketType: "us_equity" | "taiwan_twse" | "taiwan_otc" | "crypto" | "futures" | "unknown";
+  marketType: "us_equity" | "taiwan_twse" | "taiwan_otc" | "hong_kong_equity" | "crypto" | "futures" | "unknown";
 };
 
 const CALCULATOR_VERSION = "2026.08.26-v1";
@@ -39,6 +39,7 @@ export function classifyMarket(ticker: string): NormalizedChart["marketType"] {
   const symbol = ticker.toUpperCase();
   if (symbol.endsWith(".TW")) return "taiwan_twse";
   if (symbol.endsWith(".TWO")) return "taiwan_otc";
+  if (/^\d{4}\.HK$/.test(symbol)) return "hong_kong_equity";
   if (symbol.endsWith("=F")) return "futures";
   if (/^[A-Z0-9]+-(USD|USDT|BTC|ETH)$/.test(symbol)) return "crypto";
   if (/^[A-Z.^][A-Z0-9.^-]{0,15}$/.test(symbol)) return "us_equity";

@@ -26,7 +26,10 @@ function pct(value: number | null) { return value === null || !Number.isFinite(v
 function compact(value: number) { return new Intl.NumberFormat("zh-TW", { notation: "compact", maximumFractionDigits: 1 }).format(value); }
 
 export default function AdvisorWorkbench() {
-  const [form, setForm] = useState(initialAdvisor);
+  const [form, setForm] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return { ...initialAdvisor, ticker: params.get("ticker")?.toUpperCase() || initialAdvisor.ticker, investmentCurrency: params.get("currency")?.toUpperCase() || initialAdvisor.investmentCurrency };
+  });
   const [submitted, setSubmitted] = useState<AdvisorForm | null>(null);
   const [importText, setImportText] = useState("");
   const [importError, setImportError] = useState<string | null>(null);

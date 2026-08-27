@@ -28,7 +28,10 @@ function pct(value: number | null) { return value === null || !Number.isFinite(v
 function compact(value: number) { return new Intl.NumberFormat("zh-TW", { notation: "compact", maximumFractionDigits: 1 }).format(value); }
 
 export default function ContributionWorkbench() {
-  const [form, setForm] = useState(initialPlan);
+  const [form, setForm] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return { ...initialPlan, ticker: params.get("ticker")?.toUpperCase() || initialPlan.ticker, investmentCurrency: params.get("currency")?.toUpperCase() || initialPlan.investmentCurrency };
+  });
   const [submitted, setSubmitted] = useState<typeof initialPlan | null>(null);
   const [chartMode, setChartMode] = useState<"value" | "candles">("value");
   const preview = trpc.contribution.preview.useQuery(submitted ?? initialPlan, { enabled: submitted !== null, retry: false, staleTime: 0 });
