@@ -69,6 +69,8 @@
 .dark .comparison-bar-row > span { background: #274d3b; }
 .dark .comparison-bar-row i { background: linear-gradient(90deg, #4da575, #91cf9c); }
 
+.comparison-export-fields select { width: 100%; border: 1px solid #c5d9ca; border-radius: 7px; padding: 6px 7px; background: rgba(255,255,255,.8); color: #234735; font: inherit; font-size: 10px; }.comparison-export-fields input[type="range"] { padding: 0; accent-color: #287255; }.comparison-baseline-toggle { display: flex; align-items: center; justify-content: flex-end; gap: 7px; margin-bottom: 2px; color: #476655; font-size: 9px; font-weight: 800; }.comparison-baseline-toggle select { max-width: 185px; border: 1px solid #bfd5c5; border-radius: 6px; padding: 4px 6px; background: #fffdf8; color: #244b38; font: inherit; font-size: 9px; }.comparison-baseline-disclosure { display: block; margin: -3px 0 2px; color: #8b5d4f !important; font-size: 8px !important; line-height: 1.4; }.demo-pdf-preview-dialog { max-width: min(1060px, calc(100vw - 2rem)) !important; }.demo-pdf-preview-canvas { margin: 0; overflow: auto; max-height: min(62vh, 560px); border: 1px solid #c9dccd; border-radius: 10px; background: #f2f6f2; padding: 8px; }.demo-pdf-preview-canvas img { display: block; width: 100%; min-width: 620px; height: auto; border-radius: 6px; box-shadow: 0 8px 20px rgba(27, 64, 45, .14); }.dark .comparison-export-fields select, .dark .comparison-baseline-toggle select { border-color: #3d7054; background: #0e281c; color: #e1f1e5; }.dark .comparison-baseline-toggle { color: #b6d3c0; }.dark .comparison-baseline-disclosure { color: #ffb8ac !important; }.dark .demo-pdf-preview-canvas { border-color: #365e4b; background: #0b2117; }
+
 @keyframes comparison-undo-enter {
   from { opacity: 0; transform: translateY(-4px); }
   to { opacity: 1; transform: translateY(0); }
@@ -85,6 +87,8 @@
   .comparison-bar-chart { grid-template-columns: 1fr; gap: 12px; }
   .comparison-bar-row { grid-template-columns: 66px minmax(0, 1fr) max-content; font-size: 9px; }
   .comparison-bar-tooltip { right: auto; left: 0; }
+  .comparison-baseline-toggle { align-items: stretch; flex-direction: column; }.comparison-baseline-toggle select { max-width: none; }
+  .demo-pdf-preview-canvas img { min-width: 540px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

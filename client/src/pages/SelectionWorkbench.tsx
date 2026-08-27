@@ -4,6 +4,7 @@ import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { trpc } from "@/lib/trpc";
 import { belongsToMarket, DEFAULT_SELECTION_FILTERS, MARKET_CONFIGURATION, normalizeTickerList, type AiSelectionAssist, type SelectionCandidate, type SelectionFilters, type SelectionInstrument, type SelectionMarket } from "../../../shared/selection";
 import "./selection-comparison.css";
@@ -22,6 +23,8 @@ type DemoComparisonMetricKey = (typeof DEMO_COMPARISON_METRICS)[number]["key"];
 type DemoComparisonHighlight = "auto" | DemoComparisonMetricKey;
 type ClearedDemoComparison = { tickers: string[]; highlight: DemoComparisonHighlight; clearedAt: number };
 type DemoComparisonExportFormat = "png" | "pdf";
+type DemoComparisonBaseline = "comparison_mean" | "synthetic_market";
+type DemoWatermarkPosition = "center" | "top_left" | "top_right" | "bottom_left" | "bottom_right";
 
 const instrumentOptions: Array<{ value: SelectionInstrument; label: string; note: string }> = [
   { value: "stock", label: "單純股票", note: "可用日線篩選並帶入既有模擬與回測。" },
@@ -34,6 +37,8 @@ export const DEMO_COMPARISON_UNDO_MS = 5000;
 export const DEMO_EXPORT_TITLE_LIMIT = 60;
 export const DEMO_EXPORT_NOTE_LIMIT = 120;
 export const DEMO_EXPORT_WATERMARK_LIMIT = 36;
+export const DEMO_WATERMARK_OPACITY_MIN = 8;
+export const DEMO_WATERMARK_OPACITY_MAX = 32;
 
 const DEMO_CANDIDATES: Record<SelectionMarket, SelectionCandidate[]> = {
   us: [
@@ -135,11 +140,15 @@ export function getDemoComparisonMeanDifference(candidate: SelectionCandidate, c
   return { average, percentage: ((metric.getValue(candidate) - average) / Math.abs(average)) * 100 };
 }
 
+export function getDemoSyntheticMarketBaselineDifference(candidate: SelectionCandidate, market: SelectionMarket, highlight: DemoComparisonHighlight) {
+  return getDemoComparisonMeanDifference(candidate, DEMO_CANDIDATES[market], highlight);
+}
+
 function escapeSvgText(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 
-export function buildDemoComparisonReportSvg({ market, candidates, highlight, title, note, watermark, includePageNumber }: { market: SelectionMarket; candidates: SelectionCandidate[]; highlight: DemoComparisonHighlight; title?: string; note?: string; watermark?: string; includePageNumber?: boolean }) {
+export function buildDemoComparisonReportSvg({ market, candidates, highlight, title, note, watermark, watermarkOpacity, watermarkPosition, includePageNumber }: { market: SelectionMarket; candidates: SelectionCandidate[]; highlight: DemoComparisonHighlight; title?: string; note?: string; watermark?: string; watermarkOpacity?: number; watermarkPosition?: DemoWatermarkPosition; includePageNumber?: boolean }) {
   const width = 1200;
   const height = 480;
   const metric = getDemoComparisonMetric(candidates, highlight);
@@ -157,7 +166,10 @@ export function buildDemoComparisonReportSvg({ market, candidates, highlight, ti
   }).join("");
   const highlightText = difference ? `${highlight === "auto" ? "自動最大差異" : "自訂高亮"}：${difference.label}，範圍 ${difference.format(difference.minimum)} 至 ${difference.format(difference.maximum)}` : `高亮指標：${metric.label}`;
   const noteMarkup = reportNote ? `<text x="70" y="428" font-family="Noto Sans TC, Arial, sans-serif" font-size="13" fill="#4b6254">備註：${escapeSvgText(reportNote)}</text>` : "";
-  const watermarkMarkup = reportWatermark ? `<text x="600" y="290" font-family="Noto Sans TC, Arial, sans-serif" font-size="32" font-weight="700" fill="#287255" opacity=".13" text-anchor="middle" transform="rotate(-24 600 290)">${escapeSvgText(reportWatermark)}</text>` : "";
+  const watermarkAnchors: Record<DemoWatermarkPosition, { x: number; y: number; rotate: number }> = { center: { x: 600, y: 290, rotate: -24 }, top_left: { x: 265, y: 245, rotate: -24 }, top_right: { x: 935, y: 245, rotate: -24 }, bottom_left: { x: 285, y: 372, rotate: -24 }, bottom_right: { x: 915, y: 372, rotate: -24 } };
+  const watermarkAnchor = watermarkAnchors[watermarkPosition ?? "center"];
+  const safeOpacity = Math.min(DEMO_WATERMARK_OPACITY_MAX, Math.max(DEMO_WATERMARK_OPACITY_MIN, watermarkOpacity ?? 13)) / 100;
+  const watermarkMarkup = reportWatermark ? `<text x="${watermarkAnchor.x}" y="${watermarkAnchor.y}" font-family="Noto Sans TC, Arial, sans-serif" font-size="32" font-weight="700" fill="#287255" opacity="${safeOpacity.toFixed(2)}" text-anchor="middle" transform="rotate(${watermarkAnchor.rotate} ${watermarkAnchor.x} ${watermarkAnchor.y})">${escapeSvgText(reportWatermark)}</text>` : "";
   const pageMarkup = includePageNumber ? `<text x="1124" y="420" font-family="DM Mono, Arial, sans-serif" font-size="11" fill="#637167" text-anchor="end">第 1 頁 / 1</text>` : "";
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#faf8f1"/><rect x="42" y="38" width="1116" height="404" rx="20" fill="#fffdf8" stroke="#bed2c3"/><text x="70" y="88" font-family="Noto Sans TC, Arial, sans-serif" font-size="15" letter-spacing="2" fill="#287255">HISTORICAL INVESTMENT VISUALIZER · COMPARISON EXPORT</text><text x="70" y="135" font-family="Noto Sans TC, Arial, sans-serif" font-size="34" font-weight="700" fill="#17261e">${escapeSvgText(reportTitle)}</text><text x="70" y="166" font-family="Noto Sans TC, Arial, sans-serif" font-size="16" fill="#637167">${escapeSvgText(config.label)} · ${escapeSvgText(metric.label)} · ${escapeSvgText(highlightText)}</text><line x1="70" y1="192" x2="1130" y2="192" stroke="#dce7de"/>${watermarkMarkup}${noteMarkup}${pageMarkup}<text x="70" y="458" font-family="Noto Sans TC, Arial, sans-serif" font-size="15" font-weight="700" fill="#9a5546">警示：所有候選、數值與圖表均為合成示範資料／非市場資料／非績效；不得視為報價、歷史表現、研究結論或投資建議。</text>${bars}</svg>`;
 }
@@ -198,14 +210,24 @@ function DemoSparkline({ candidate }: { candidate: SelectionCandidate }) {
   return <figure className={`demo-sparkline ${candidate.passed ? "is-positive" : "is-negative"}`} aria-label={`${candidate.ticker} 合成示範趨勢，非市場資料`}><svg viewBox="0 0 100 32" preserveAspectRatio="none" role="img" aria-hidden="true"><path d="M0 31.5H100" className="sparkline-baseline" /><polyline points={points} /></svg><figcaption>合成示範趨勢 · 非市場資料</figcaption></figure>;
 }
 
-function DemoComparisonBarChart({ candidates, highlight }: { candidates: SelectionCandidate[]; highlight: DemoComparisonHighlight }) {
+function DemoComparisonBarChart({ candidates, highlight, market, baseline, onBaselineChange }: { candidates: SelectionCandidate[]; highlight: DemoComparisonHighlight; market: SelectionMarket; baseline: DemoComparisonBaseline; onBaselineChange: (baseline: DemoComparisonBaseline) => void }) {
   const [activeTicker, setActiveTicker] = useState<string | null>(null);
   const metric = getDemoComparisonMetric(candidates, highlight);
   const maximum = Math.max(...candidates.map(metric.getValue), 1);
   const activeCandidate = candidates.find(candidate => candidate.ticker === activeTicker);
-  const meanDifference = activeCandidate ? getDemoComparisonMeanDifference(activeCandidate, candidates, highlight) : null;
-  const meanDifferenceText = meanDifference?.percentage === null ? "平均值為 0，未計算百分比差異" : meanDifference ? `相對平均 ${meanDifference.percentage >= 0 ? "+" : ""}${meanDifference.percentage.toFixed(1)}%` : "無法計算平均值差異";
-  return <section className="comparison-bar-chart" aria-label={`合成示範 ${metric.label} 長條圖`}><div><p className="section-kicker">Visual comparison / 合成示範</p><h4>{metric.label} 相對比較</h4><small>依目前高亮指標繪製；長條與數值均為合成示範資料，非市場表現。</small></div><div className="comparison-bar-list" role="img" aria-label={`目前比較候選的合成示範 ${metric.label} 相對長條圖`}>{candidates.map(candidate => { const value = metric.getValue(candidate); const width = Math.max(5, Math.round((value / maximum) * 100)); const isActive = candidate.ticker === activeTicker; return <div className={`comparison-bar-row ${isActive ? "is-active" : ""}`} key={candidate.ticker} tabIndex={0} aria-describedby={isActive ? "comparison-bar-tooltip" : undefined} onMouseEnter={() => setActiveTicker(candidate.ticker)} onMouseLeave={() => setActiveTicker(null)} onFocus={() => setActiveTicker(candidate.ticker)} onBlur={() => setActiveTicker(null)}><strong>{candidate.ticker}</strong><span><i style={{ width: `${width}%` }} /></span><b>{metric.format(value)}</b></div>; })}{activeCandidate && <div id="comparison-bar-tooltip" className="comparison-bar-tooltip" role="tooltip"><strong>{activeCandidate.ticker}</strong><span>{metric.label}</span><b>{metric.format(metric.getValue(activeCandidate))}</b><em className={meanDifference?.percentage !== null && (meanDifference?.percentage ?? 0) < 0 ? "below-average" : "above-average"}>{meanDifferenceText}</em><small>合成示範資料／非市場資料</small></div>}</div></section>;
+  const baselineDifference = activeCandidate ? baseline === "comparison_mean" ? getDemoComparisonMeanDifference(activeCandidate, candidates, highlight) : getDemoSyntheticMarketBaselineDifference(activeCandidate, market, highlight) : null;
+  const baselineLabel = baseline === "comparison_mean" ? "目前比較平均值" : "合成示範整體基準";
+  const baselineDifferenceText = baselineDifference?.percentage === null ? `${baselineLabel}為 0，未計算百分比差異` : baselineDifference ? `相對${baselineLabel} ${baselineDifference.percentage >= 0 ? "+" : ""}${baselineDifference.percentage.toFixed(1)}%` : "無法計算基準差異";
+  return <section className="comparison-bar-chart" aria-label={`合成示範 ${metric.label} 長條圖`}><div><p className="section-kicker">Visual comparison / 合成示範</p><h4>{metric.label} 相對比較</h4><small>依目前高亮指標繪製；長條與數值均為合成示範資料，非市場表現。</small></div><div className="comparison-bar-list" role="img" aria-label={`目前比較候選的合成示範 ${metric.label} 相對長條圖`}><label className="comparison-baseline-toggle"><span>差異對比基準</span><select aria-label="長條圖差異對比基準" value={baseline} onChange={event => onBaselineChange(event.target.value as DemoComparisonBaseline)}><option value="comparison_mean">目前比較平均值</option><option value="synthetic_market">合成示範整體基準（非市場）</option></select></label>{baseline === "synthetic_market" && <small className="comparison-baseline-disclosure">「合成示範整體基準」由本頁固定示範候選計算，不是整體市場、指數或市場基準值。</small>}{candidates.map(candidate => { const value = metric.getValue(candidate); const width = Math.max(5, Math.round((value / maximum) * 100)); const isActive = candidate.ticker === activeTicker; return <div className={`comparison-bar-row ${isActive ? "is-active" : ""}`} key={candidate.ticker} tabIndex={0} aria-describedby={isActive ? "comparison-bar-tooltip" : undefined} onMouseEnter={() => setActiveTicker(candidate.ticker)} onMouseLeave={() => setActiveTicker(null)} onFocus={() => setActiveTicker(candidate.ticker)} onBlur={() => setActiveTicker(null)}><strong>{candidate.ticker}</strong><span><i style={{ width: `${width}%` }} /></span><b>{metric.format(value)}</b></div>; })}{activeCandidate && <div id="comparison-bar-tooltip" className="comparison-bar-tooltip" role="tooltip"><strong>{activeCandidate.ticker}</strong><span>{metric.label}</span><b>{metric.format(metric.getValue(activeCandidate))}</b><em className={baselineDifference?.percentage !== null && (baselineDifference?.percentage ?? 0) < 0 ? "below-average" : "above-average"}>{baselineDifferenceText}</em><small>{baseline === "comparison_mean" ? "合成示範資料／非市場資料" : "合成示範整體基準／非市場資料"}</small></div>}</div></section>;
+}
+
+function DemoComparisonExportPanel({ title, note, watermark, watermarkOpacity, watermarkPosition, includePageNumber, isExporting, onTitleChange, onNoteChange, onWatermarkChange, onWatermarkOpacityChange, onWatermarkPositionChange, onPageNumberChange, onPreview, onExport }: { title: string; note: string; watermark: string; watermarkOpacity: number; watermarkPosition: DemoWatermarkPosition; includePageNumber: boolean; isExporting: boolean; onTitleChange: (value: string) => void; onNoteChange: (value: string) => void; onWatermarkChange: (value: string) => void; onWatermarkOpacityChange: (value: number) => void; onWatermarkPositionChange: (value: DemoWatermarkPosition) => void; onPageNumberChange: (value: boolean) => void; onPreview: () => void; onExport: (format: DemoComparisonExportFormat) => void }) {
+  return <section className="comparison-export-panel" aria-label="匯出合成示範比較"><div><strong>匯出比較結果</strong><small>PNG 與 PDF 只含目前合成候選、目前高亮指標與不可移除的非市場資料警示；產生與下載均在瀏覽器中完成。</small></div><div className="comparison-export-fields"><label><span>匯出標題（選填）</span><input aria-label="匯出標題（選填）" value={title} maxLength={DEMO_EXPORT_TITLE_LIMIT} onChange={event => onTitleChange(event.target.value)} placeholder="例如：我的示範比較" /><small className={title.length >= DEMO_EXPORT_TITLE_LIMIT * .85 ? "near-limit" : ""}>{title.length}/{DEMO_EXPORT_TITLE_LIMIT} 字</small></label><label><span>備註（選填）</span><textarea aria-label="備註（選填）" value={note} maxLength={DEMO_EXPORT_NOTE_LIMIT} onChange={event => onNoteChange(event.target.value)} placeholder="例如：僅供討論操作流程" /><small className={note.length >= DEMO_EXPORT_NOTE_LIMIT * .85 ? "near-limit" : ""}>{note.length}/{DEMO_EXPORT_NOTE_LIMIT} 字</small></label><label><span>PDF 浮水印（選填）</span><input aria-label="PDF 浮水印（選填）" value={watermark} maxLength={DEMO_EXPORT_WATERMARK_LIMIT} onChange={event => onWatermarkChange(event.target.value)} placeholder="例如：Internal demo" /><small className={watermark.length >= DEMO_EXPORT_WATERMARK_LIMIT * .85 ? "near-limit" : ""}>{watermark.length}/{DEMO_EXPORT_WATERMARK_LIMIT} 字</small></label><label><span>浮水印位置</span><select aria-label="PDF 浮水印位置" value={watermarkPosition} onChange={event => onWatermarkPositionChange(event.target.value as DemoWatermarkPosition)}><option value="center">中央</option><option value="top_left">左上</option><option value="top_right">右上</option><option value="bottom_left">左下</option><option value="bottom_right">右下</option></select><small>避免與固定資料警示重疊。</small></label><label><span>浮水印透明度</span><input aria-label="PDF 浮水印透明度" type="range" min={DEMO_WATERMARK_OPACITY_MIN} max={DEMO_WATERMARK_OPACITY_MAX} value={watermarkOpacity} onChange={event => onWatermarkOpacityChange(Number(event.target.value))} /><small>{watermarkOpacity}%（{DEMO_WATERMARK_OPACITY_MIN}%–{DEMO_WATERMARK_OPACITY_MAX}%）</small></label><label className="comparison-pdf-option"><input type="checkbox" aria-label="PDF 加入頁碼" checked={includePageNumber} onChange={event => onPageNumberChange(event.target.checked)} /><span>PDF 加入頁碼</span><small>僅影響 PDF；顯示「第 1 頁 / 1」。</small></label></div><div className="comparison-export-actions"><Button type="button" variant="outline" disabled={isExporting} onClick={onPreview}>預覽 PDF</Button><Button type="button" variant="outline" disabled={isExporting} onClick={() => onExport("png")}><Download size={14} />{isExporting ? "正在建立…" : "匯出 PNG"}</Button><Button type="button" variant="outline" disabled={isExporting} onClick={() => onExport("pdf")}><Download size={14} />{isExporting ? "正在建立…" : "匯出 PDF"}</Button></div></section>;
+}
+
+function DemoPdfPreviewDialog({ open, onOpenChange, svg, isExporting, onExport }: { open: boolean; onOpenChange: (open: boolean) => void; svg: string; isExporting: boolean; onExport: () => void }) {
+  const source = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="demo-pdf-preview-dialog"><DialogHeader><DialogTitle>PDF 匯出預覽</DialogTitle><DialogDescription>此預覽即為目前標題、備註、頁碼與浮水印將套用到 PDF 的合成示範報表；固定非市場資料／非績效警示不可移除。</DialogDescription></DialogHeader><figure className="demo-pdf-preview-canvas"><img src={source} alt="合成示範比較 PDF 預覽" /></figure><DialogFooter><Button type="button" variant="outline" onClick={() => onOpenChange(false)}>返回調整</Button><Button type="button" disabled={isExporting} onClick={onExport}><Download size={14} />{isExporting ? "正在建立…" : "下載 PDF"}</Button></DialogFooter></DialogContent></Dialog>;
 }
 
 function DemoCandidateReasonTooltip({ candidate, filters, isCompared, comparisonFull, onToggleComparison }: { candidate: SelectionCandidate; filters: SelectionFilters; isCompared: boolean; comparisonFull: boolean; onToggleComparison: (ticker: string) => void }) {
@@ -275,7 +297,11 @@ export default function SelectionWorkbench() {
   const [comparisonExportTitle, setComparisonExportTitle] = useState("");
   const [comparisonExportNote, setComparisonExportNote] = useState("");
   const [comparisonExportWatermark, setComparisonExportWatermark] = useState("");
+  const [comparisonExportWatermarkOpacity, setComparisonExportWatermarkOpacity] = useState(13);
+  const [comparisonExportWatermarkPosition, setComparisonExportWatermarkPosition] = useState<DemoWatermarkPosition>("center");
   const [includeComparisonPageNumber, setIncludeComparisonPageNumber] = useState(true);
+  const [isComparisonPdfPreviewOpen, setIsComparisonPdfPreviewOpen] = useState(false);
+  const [comparisonBaseline, setComparisonBaseline] = useState<DemoComparisonBaseline>("comparison_mean");
   const comparisonUndoTimer = useRef<number | null>(null);
   const [demoGuideStep, setDemoGuideStep] = useState<DemoGuideStep>(0);
   const [isDemoGuidePlaying, setIsDemoGuidePlaying] = useState(false);
@@ -299,6 +325,7 @@ export default function SelectionWorkbench() {
   const transitionClass = transition === "leaving" ? "is-leaving-demo" : transition === "entering" ? "is-entering-research" : "";
   const undoRemainingMs = clearedComparison ? Math.max(0, DEMO_COMPARISON_UNDO_MS - (undoNow - clearedComparison.clearedAt)) : 0;
   const undoProgress = clearedComparison ? Math.min(100, Math.max(0, (undoRemainingMs / DEMO_COMPARISON_UNDO_MS) * 100)) : 0;
+  const comparisonPdfPreviewSvg = useMemo(() => buildDemoComparisonReportSvg({ market, candidates: comparedCandidates, highlight: comparisonHighlight, title: comparisonExportTitle, note: comparisonExportNote, watermark: comparisonExportWatermark, watermarkOpacity: comparisonExportWatermarkOpacity, watermarkPosition: comparisonExportWatermarkPosition, includePageNumber: includeComparisonPageNumber }), [market, comparedCandidates, comparisonHighlight, comparisonExportTitle, comparisonExportNote, comparisonExportWatermark, comparisonExportWatermarkOpacity, comparisonExportWatermarkPosition, includeComparisonPageNumber]);
 
   useEffect(() => () => { if (comparisonUndoTimer.current !== null) window.clearTimeout(comparisonUndoTimer.current); }, []);
   useEffect(() => {
@@ -367,7 +394,7 @@ export default function SelectionWorkbench() {
     setIsComparisonExporting(true);
     setComparisonExportError(null);
     try {
-      const svg = buildDemoComparisonReportSvg({ market, candidates: comparedCandidates, highlight: comparisonHighlight, title: comparisonExportTitle, note: comparisonExportNote, watermark: format === "pdf" ? comparisonExportWatermark : undefined, includePageNumber: format === "pdf" && includeComparisonPageNumber });
+      const svg = buildDemoComparisonReportSvg({ market, candidates: comparedCandidates, highlight: comparisonHighlight, title: comparisonExportTitle, note: comparisonExportNote, watermark: format === "pdf" ? comparisonExportWatermark : undefined, watermarkOpacity: comparisonExportWatermarkOpacity, watermarkPosition: comparisonExportWatermarkPosition, includePageNumber: format === "pdf" && includeComparisonPageNumber });
       const png = await renderDemoReportAsPng(svg);
       const stem = `historical-investment-demo-comparison-${market}`;
       if (format === "png") downloadDataUrl(png, `${stem}.png`);
@@ -376,6 +403,7 @@ export default function SelectionWorkbench() {
         const pdf = new jsPDF({ orientation: "landscape", unit: "px", format: [1200, 480], hotfixes: ["px_scaling"] });
         pdf.addImage(png, "PNG", 0, 0, 1200, 480);
         pdf.save(`${stem}.pdf`);
+        setIsComparisonPdfPreviewOpen(false);
       }
     } catch (error) {
       setComparisonExportError(error instanceof Error ? error.message : "目前無法匯出示範比較結果");
@@ -409,8 +437,16 @@ export default function SelectionWorkbench() {
     setDraggingComparisonTicker(null);
     setComparisonDropTarget(null);
     setComparisonHighlight("auto");
+    setComparisonBaseline("comparison_mean");
     setClearedComparison(null);
     setComparisonExportError(null);
+    setComparisonExportTitle("");
+    setComparisonExportNote("");
+    setComparisonExportWatermark("");
+    setComparisonExportWatermarkOpacity(13);
+    setComparisonExportWatermarkPosition("center");
+    setIncludeComparisonPageNumber(true);
+    setIsComparisonPdfPreviewOpen(false);
     setDemoGuideStep(0);
     setIsDemoGuidePlaying(false);
     setAssistantResult(null);
@@ -423,7 +459,9 @@ export default function SelectionWorkbench() {
     setPoolText("");
     setSelectedTickers([]);
     setComparedTickers([]);
+    setComparisonBaseline("comparison_mean");
     setClearedComparison(null);
+    setIsComparisonPdfPreviewOpen(false);
     setTransition("entering");
     window.setTimeout(() => setTransition("idle"), 190);
   };
@@ -483,7 +521,7 @@ export default function SelectionWorkbench() {
         {mode === "screen" && !showingDemo && !poolText.trim() && <div className="selection-summary"><Lightbulb size={24} /><p>先輸入一組你定義的研究池，再用動能、均線與成交量條件篩選。候選排序不是推薦。</p></div>}
         {screening.isFetching && !showingDemo && <div className="loading-state compact"><span>正在讀取研究池的近期日線資料…</span></div>}
         {screening.error && !showingDemo && <div className="selection-error"><strong>目前無法完成候選排序</strong><p>{screening.error.message}</p></div>}
-        {showingDemo && comparedCandidates.length > 0 && <><EnhancedDemoComparisonBoard candidates={comparedCandidates} draggingTicker={draggingComparisonTicker} dropTargetTicker={comparisonDropTarget} highlight={comparisonHighlight} onDraggingChange={setDraggingComparisonTicker} onDropTargetChange={setComparisonDropTarget} onHighlightChange={setComparisonHighlight} onRemove={toggleComparison} onClear={clearComparison} onReorder={reorderComparison} onMove={moveComparison} /><section className="comparison-export-panel" aria-label="匯出合成示範比較"><div><strong>匯出比較結果</strong><small>PNG 與 PDF 只含目前合成候選、目前高亮指標與不可移除的非市場資料警示；產生與下載均在瀏覽器中完成。</small></div><div className="comparison-export-fields"><label><span>匯出標題（選填）</span><input aria-label="匯出標題（選填）" value={comparisonExportTitle} maxLength={DEMO_EXPORT_TITLE_LIMIT} onChange={event => setComparisonExportTitle(event.target.value)} placeholder="例如：我的示範比較" /><small className={comparisonExportTitle.length >= DEMO_EXPORT_TITLE_LIMIT * .85 ? "near-limit" : ""}>{comparisonExportTitle.length}/{DEMO_EXPORT_TITLE_LIMIT} 字</small></label><label><span>備註（選填）</span><textarea aria-label="備註（選填）" value={comparisonExportNote} maxLength={DEMO_EXPORT_NOTE_LIMIT} onChange={event => setComparisonExportNote(event.target.value)} placeholder="例如：僅供討論操作流程" /><small className={comparisonExportNote.length >= DEMO_EXPORT_NOTE_LIMIT * .85 ? "near-limit" : ""}>{comparisonExportNote.length}/{DEMO_EXPORT_NOTE_LIMIT} 字</small></label><label><span>PDF 浮水印（選填）</span><input aria-label="PDF 浮水印（選填）" value={comparisonExportWatermark} maxLength={DEMO_EXPORT_WATERMARK_LIMIT} onChange={event => setComparisonExportWatermark(event.target.value)} placeholder="例如：Internal demo" /><small className={comparisonExportWatermark.length >= DEMO_EXPORT_WATERMARK_LIMIT * .85 ? "near-limit" : ""}>{comparisonExportWatermark.length}/{DEMO_EXPORT_WATERMARK_LIMIT} 字</small></label><label className="comparison-pdf-option"><input type="checkbox" aria-label="PDF 加入頁碼" checked={includeComparisonPageNumber} onChange={event => setIncludeComparisonPageNumber(event.target.checked)} /><span>PDF 加入頁碼</span><small>僅影響 PDF；顯示「第 1 頁 / 1」。</small></label></div><div className="comparison-export-actions"><Button type="button" variant="outline" disabled={isComparisonExporting} onClick={() => void exportDemoComparison("png")}><Download size={14} />{isComparisonExporting ? "正在建立…" : "匯出 PNG"}</Button><Button type="button" variant="outline" disabled={isComparisonExporting} onClick={() => void exportDemoComparison("pdf")}><Download size={14} />{isComparisonExporting ? "正在建立…" : "匯出 PDF"}</Button></div></section><DemoComparisonBarChart candidates={comparedCandidates} highlight={comparisonHighlight} /></>}
+        {showingDemo && comparedCandidates.length > 0 && <><EnhancedDemoComparisonBoard candidates={comparedCandidates} draggingTicker={draggingComparisonTicker} dropTargetTicker={comparisonDropTarget} highlight={comparisonHighlight} onDraggingChange={setDraggingComparisonTicker} onDropTargetChange={setComparisonDropTarget} onHighlightChange={setComparisonHighlight} onRemove={toggleComparison} onClear={clearComparison} onReorder={reorderComparison} onMove={moveComparison} /><DemoComparisonExportPanel title={comparisonExportTitle} note={comparisonExportNote} watermark={comparisonExportWatermark} watermarkOpacity={comparisonExportWatermarkOpacity} watermarkPosition={comparisonExportWatermarkPosition} includePageNumber={includeComparisonPageNumber} isExporting={isComparisonExporting} onTitleChange={setComparisonExportTitle} onNoteChange={setComparisonExportNote} onWatermarkChange={setComparisonExportWatermark} onWatermarkOpacityChange={setComparisonExportWatermarkOpacity} onWatermarkPositionChange={setComparisonExportWatermarkPosition} onPageNumberChange={setIncludeComparisonPageNumber} onPreview={() => setIsComparisonPdfPreviewOpen(true)} onExport={format => void exportDemoComparison(format)} /><DemoComparisonBarChart candidates={comparedCandidates} highlight={comparisonHighlight} market={market} baseline={comparisonBaseline} onBaselineChange={setComparisonBaseline} /></>}
         {showingDemo && clearedComparison && <aside className="comparison-undo" role="status"><div><strong>比較清單已清空</strong><small>還有 {Math.ceil(undoRemainingMs / 1000)} 秒可復原原本的排序與高亮指標。</small><div className="comparison-undo-progress" role="progressbar" aria-label="復原剩餘時間" aria-valuemin={0} aria-valuemax={DEMO_COMPARISON_UNDO_MS} aria-valuenow={Math.round(undoRemainingMs)}><i style={{ width: `${undoProgress}%` }} /></div></div><Button type="button" onClick={restoreClearedComparison}><RotateCcw size={14} />復原</Button></aside>}
         {showingDemo && comparisonExportError && <p className="selection-error" role="alert">{comparisonExportError}</p>}
         {mode === "screen" && activeScreening && <><p className={showingDemo ? "selection-disclosure demo-disclosure" : "selection-disclosure"}>{showingDemo ? "示範模式：" : "資料截止日："}{activeScreening.dataAsOf}。{activeScreening.warning}</p>{showingDemo && comparedTickers.length > 0 && <section className="demo-comparison" aria-label="示範候選比較"><div><p className="section-kicker">Comparison / 合成示範</p><h3>並排比較 {comparedTickers.length}/3</h3><small>僅比較合成示範數值；不連線市場資料、不產生回測或投資建議。</small></div><div className="demo-comparison-grid">{comparedTickers.map(ticker => { const candidate = demoCandidates.find(item => item.ticker === ticker); return candidate ? <article key={ticker}><button type="button" aria-label={`從比較移除 ${ticker}`} onClick={() => toggleComparison(ticker)}><X size={13} /></button><strong>{candidate.ticker}</strong><span>{candidate.name}</span><DemoSparkline candidate={candidate} /><small>60 日動能：{candidate.momentum60d === null ? "N/A" : `${(candidate.momentum60d * 100).toFixed(1)}%`}</small></article> : null; })}</div></section>}<div className="candidate-list">{activeScreening.candidates.map(candidate => <label className={candidate.passed ? "candidate-row passed" : "candidate-row"} key={candidate.ticker}><input type="checkbox" disabled={!candidate.passed || instrument !== "stock"} checked={selectedTickers.includes(candidate.ticker)} onChange={() => toggleCandidate(candidate.ticker)} /><div><div className="candidate-name-line"><strong>{candidate.ticker}</strong>{showingDemo && <DemoCandidateReasonTooltip candidate={candidate} filters={filters} isCompared={comparedTickers.includes(candidate.ticker)} comparisonFull={comparedTickers.length >= 3} onToggleComparison={toggleComparison} />}</div><span>{candidate.name}</span><small>{candidate.reasons.join(" · ")}</small><small>{showingDemo ? "示範時間點" : "資料列截止日"}：{candidate.lastDate} · 報價幣別：{candidate.quoteCurrency}</small>{candidate.dataWarning && <small className="warning">{candidate.dataWarning}</small>}</div><div className="candidate-metrics"><b className={candidate.passed ? "pass" : "fail"}>{candidate.passed ? "符合" : "未符合"}</b><span>{candidate.momentum60d === null ? "N/A" : `${(candidate.momentum60d * 100).toFixed(1)}%`}</span></div></label>)}</div></>}
@@ -503,6 +541,7 @@ export default function SelectionWorkbench() {
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
+    <DemoPdfPreviewDialog open={isComparisonPdfPreviewOpen} onOpenChange={setIsComparisonPdfPreviewOpen} svg={comparisonPdfPreviewSvg} isExporting={isComparisonExporting} onExport={() => void exportDemoComparison("pdf")} />
   </main>;
 }
 

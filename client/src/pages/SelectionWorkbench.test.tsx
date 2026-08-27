@@ -24,7 +24,7 @@ vi.mock("@/lib/trpc", () => ({
   },
 }));
 
-import SelectionWorkbench, { buildDemoComparisonReportSvg, buildDemoSelectionCsv, buildDemoSparklineSeries, DEMO_COMPARISON_UNDO_MS, DEMO_EXPORT_NOTE_LIMIT, DEMO_EXPORT_TITLE_LIMIT, DEMO_EXPORT_WATERMARK_LIMIT, DEMO_TOOLTIP_DELAY_MS, getDemoComparisonMeanDifference } from "./SelectionWorkbench";
+import SelectionWorkbench, { buildDemoComparisonReportSvg, buildDemoSelectionCsv, buildDemoSparklineSeries, DEMO_COMPARISON_UNDO_MS, DEMO_EXPORT_NOTE_LIMIT, DEMO_EXPORT_TITLE_LIMIT, DEMO_EXPORT_WATERMARK_LIMIT, DEMO_TOOLTIP_DELAY_MS, DEMO_WATERMARK_OPACITY_MAX, DEMO_WATERMARK_OPACITY_MIN, getDemoComparisonMeanDifference, getDemoSyntheticMarketBaselineDifference } from "./SelectionWorkbench";
 
 const candidateData = {
   dataAsOf: "2026-08-20",
@@ -223,11 +223,13 @@ describe("guided selection workbench", () => {
   });
 
   it("builds a deterministic PNG/PDF report source with the current synthetic highlight and warning", () => {
-    const svg = buildDemoComparisonReportSvg({ market: "us", candidates: candidateData.candidates as never, highlight: "price", title: "我的示範比較", note: "僅供操作討論", watermark: "Internal demo", includePageNumber: true });
+    const svg = buildDemoComparisonReportSvg({ market: "us", candidates: candidateData.candidates as never, highlight: "price", title: "我的示範比較", note: "僅供操作討論", watermark: "Internal demo", watermarkOpacity: 30, watermarkPosition: "top_right", includePageNumber: true });
     expect(svg).toContain("我的示範比較");
     expect(svg).toContain("備註：僅供操作討論");
     expect(svg).toContain("Internal demo");
     expect(svg).toContain("第 1 頁 / 1");
+    expect(svg).toContain('opacity="0.30"');
+    expect(svg).toContain('x="935" y="245"');
     expect(svg).toContain("自訂高亮：示範價格");
     expect(svg).toContain("合成示範資料／非市場資料／非績效");
     expect(svg).toContain("Apple Inc.");
@@ -249,10 +251,25 @@ describe("guided selection workbench", () => {
     expect(barTooltip).toHaveTextContent("合成示範資料／非市場資料");
   });
 
+  it("can switch a comparison-bar tooltip to a clearly labelled synthetic overall baseline", async () => {
+    render(<SelectionWorkbench />);
+    fireEvent.focus(screen.getByRole("button", { name: /查看 SIM-US-A 的篩選理由/ }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "加入比較" }).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByRole("button", { name: "加入比較" })[0]!);
+    fireEvent.change(screen.getByLabelText("長條圖差異對比基準"), { target: { value: "synthetic_market" } });
+    expect(screen.getByText(/不是整體市場、指數或市場基準值/)).toBeInTheDocument();
+    const chart = screen.getByRole("img", { name: "目前比較候選的合成示範 60 日動能 相對長條圖" });
+    fireEvent.mouseEnter(chart.querySelector(".comparison-bar-row")!);
+    expect(screen.getAllByRole("tooltip").find(element => element.classList.contains("comparison-bar-tooltip"))).toHaveTextContent("相對合成示範整體基準");
+  });
+
   it("calculates a candidate's synthetic difference from the current comparison average without dividing by zero", () => {
     const difference = getDemoComparisonMeanDifference(candidateData.candidates[0] as never, candidateData.candidates as never, "price");
     expect(difference?.average).toBe(260);
     expect(difference?.percentage).toBeCloseTo(-15.3846, 3);
+    const syntheticBaseline = getDemoSyntheticMarketBaselineDifference(candidateData.candidates[0] as never, "us", "price");
+    expect(syntheticBaseline?.average).toBeCloseTo(90.8, 1);
+    expect(syntheticBaseline?.percentage).toBeCloseTo(142.2907, 3);
   });
 
   it("limits and counts title, note, and PDF watermark text before export", async () => {
@@ -265,6 +282,23 @@ describe("guided selection workbench", () => {
     expect(screen.getByLabelText("PDF 浮水印（選填）")).toHaveAttribute("maxlength", String(DEMO_EXPORT_WATERMARK_LIMIT));
     fireEvent.change(screen.getByLabelText("匯出標題（選填）"), { target: { value: "研究筆記" } });
     expect(screen.getByText(`4/${DEMO_EXPORT_TITLE_LIMIT} 字`)).toBeInTheDocument();
+    expect(screen.getByLabelText("PDF 浮水印透明度")).toHaveAttribute("min", String(DEMO_WATERMARK_OPACITY_MIN));
+    expect(screen.getByLabelText("PDF 浮水印透明度")).toHaveAttribute("max", String(DEMO_WATERMARK_OPACITY_MAX));
+  });
+
+  it("opens a PDF preview that includes the current title, note, page number, and watermark controls", async () => {
+    render(<SelectionWorkbench />);
+    fireEvent.focus(screen.getByRole("button", { name: /查看 SIM-US-A 的篩選理由/ }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "加入比較" }).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByRole("button", { name: "加入比較" })[0]!);
+    fireEvent.change(screen.getByLabelText("匯出標題（選填）"), { target: { value: "預覽標題" } });
+    fireEvent.change(screen.getByLabelText("備註（選填）"), { target: { value: "預覽備註" } });
+    fireEvent.change(screen.getByLabelText("PDF 浮水印（選填）"), { target: { value: "示範草稿" } });
+    fireEvent.change(screen.getByLabelText("PDF 浮水印位置"), { target: { value: "bottom_left" } });
+    fireEvent.click(screen.getByRole("button", { name: "預覽 PDF" }));
+    await waitFor(() => expect(screen.getByRole("dialog")).toHaveTextContent("PDF 匯出預覽"));
+    expect(screen.getByRole("img", { name: "合成示範比較 PDF 預覽" }).getAttribute("src")).toContain(encodeURIComponent("預覽標題"));
+    expect(screen.getByRole("dialog")).toHaveTextContent("固定非市場資料／非績效警示不可移除");
   });
 
   it("does not hand off a self-selected ticker that conflicts with the selected market", () => {
