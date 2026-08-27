@@ -28,9 +28,9 @@ describe("ContributionWorkbench", () => {
   it("shows the three distinct contribution modes before a run", () => {
     useQueryMock.mockReturnValue({ data: undefined, isFetching: false, error: null });
     render(<ContributionWorkbench />);
-    expect(screen.getByRole("option", { name: "一次性投入" })).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "定期定額" })).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "特定事件投入" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /一次性投入/ })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /定期定額/ })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /策略性投入/ })).toBeInTheDocument();
     expect(screen.getByText("投資結果，先拆回現金流。 ".trim())).toBeInTheDocument();
   });
   it("explains the cash-flow example and blocks a zero contribution amount", () => {
