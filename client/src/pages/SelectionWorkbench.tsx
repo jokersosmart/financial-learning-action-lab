@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowRight, Bot, Check, ClipboardCheck, Filter, Lightbulb, L
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { trpc } from "@/lib/trpc";
-import { belongsToMarket, DEFAULT_SELECTION_FILTERS, MARKET_CONFIGURATION, normalizeTickerList, type AiSelectionAssist, type SelectionFilters, type SelectionInstrument, type SelectionMarket } from "../../../shared/selection";
+import { belongsToMarket, DEFAULT_SELECTION_FILTERS, MARKET_CONFIGURATION, normalizeTickerList, type AiSelectionAssist, type SelectionCandidate, type SelectionFilters, type SelectionInstrument, type SelectionMarket } from "../../../shared/selection";
 
 type SelectionMode = "self" | "screen";
 
@@ -12,6 +12,24 @@ const instrumentOptions: Array<{ value: SelectionInstrument; label: string; note
   { value: "stock_futures", label: "股票期貨", note: "需合約乘數、保證金與到期／展期資料。" },
   { value: "futures", label: "單純期貨", note: "需合約乘數、保證金與到期／展期資料。" },
 ];
+
+const DEMO_CANDIDATES: Record<SelectionMarket, SelectionCandidate[]> = {
+  us: [
+    { ticker: "SIM-US-A", name: "示範候選 Alpha（非市場資料）", quoteCurrency: "示範 USD", market: "us", lastDate: "示範時間點", lastClose: 124.8, momentum60d: 0.168, aboveLongMa: true, averageVolume20d: 2_480_000, passed: true, reasons: [], dataWarning: "可互動示範資料，不是即時、延遲或歷史市場報價。" },
+    { ticker: "SIM-US-B", name: "示範候選 Beta（非市場資料）", quoteCurrency: "示範 USD", market: "us", lastDate: "示範時間點", lastClose: 86.4, momentum60d: 0.051, aboveLongMa: true, averageVolume20d: 860_000, passed: true, reasons: [], dataWarning: "可互動示範資料，不是即時、延遲或歷史市場報價。" },
+    { ticker: "SIM-US-C", name: "示範候選 Gamma（非市場資料）", quoteCurrency: "示範 USD", market: "us", lastDate: "示範時間點", lastClose: 61.2, momentum60d: -0.024, aboveLongMa: false, averageVolume20d: 410_000, passed: false, reasons: [], dataWarning: "可互動示範資料，不是即時、延遲或歷史市場報價。" },
+  ],
+  tw: [
+    { ticker: "SIM-TW-A", name: "示範候選 Alpha（非市場資料）", quoteCurrency: "示範 TWD", market: "tw", lastDate: "示範時間點", lastClose: 824, momentum60d: 0.121, aboveLongMa: true, averageVolume20d: 1_680_000, passed: true, reasons: [], dataWarning: "可互動示範資料，不是即時、延遲或歷史市場報價。" },
+    { ticker: "SIM-TW-B", name: "示範候選 Beta（非市場資料）", quoteCurrency: "示範 TWD", market: "tw", lastDate: "示範時間點", lastClose: 95.3, momentum60d: 0.036, aboveLongMa: true, averageVolume20d: 720_000, passed: true, reasons: [], dataWarning: "可互動示範資料，不是即時、延遲或歷史市場報價。" },
+    { ticker: "SIM-TW-C", name: "示範候選 Gamma（非市場資料）", quoteCurrency: "示範 TWD", market: "tw", lastDate: "示範時間點", lastClose: 44.1, momentum60d: -0.018, aboveLongMa: false, averageVolume20d: 350_000, passed: false, reasons: [], dataWarning: "可互動示範資料，不是即時、延遲或歷史市場報價。" },
+  ],
+  hk: [
+    { ticker: "SIM-HK-A", name: "示範候選 Alpha（非市場資料）", quoteCurrency: "示範 HKD", market: "hk", lastDate: "示範時間點", lastClose: 476.2, momentum60d: 0.142, aboveLongMa: true, averageVolume20d: 3_110_000, passed: true, reasons: [], dataWarning: "可互動示範資料，不是即時、延遲或歷史市場報價。" },
+    { ticker: "SIM-HK-B", name: "示範候選 Beta（非市場資料）", quoteCurrency: "示範 HKD", market: "hk", lastDate: "示範時間點", lastClose: 73.5, momentum60d: 0.047, aboveLongMa: true, averageVolume20d: 980_000, passed: true, reasons: [], dataWarning: "可互動示範資料，不是即時、延遲或歷史市場報價。" },
+    { ticker: "SIM-HK-C", name: "示範候選 Gamma（非市場資料）", quoteCurrency: "示範 HKD", market: "hk", lastDate: "示範時間點", lastClose: 38.6, momentum60d: -0.031, aboveLongMa: false, averageVolume20d: 290_000, passed: false, reasons: [], dataWarning: "可互動示範資料，不是即時、延遲或歷史市場報價。" },
+  ],
+};
 
 function pctInput(value: number) {
   return Number.isFinite(value) ? Math.round(value * 100) : 0;
@@ -24,20 +42,27 @@ function routeFor(path: "/" | "/contributions" | "/advisor", ticker: string, cur
 export default function SelectionWorkbench() {
   const [market, setMarket] = useState<SelectionMarket>("us");
   const [instrument, setInstrument] = useState<SelectionInstrument>("stock");
-  const [mode, setMode] = useState<SelectionMode>("self");
+  const [mode, setMode] = useState<SelectionMode>("screen");
   const [selfText, setSelfText] = useState("");
   const [poolText, setPoolText] = useState("");
   const [filters, setFilters] = useState<SelectionFilters>(DEFAULT_SELECTION_FILTERS);
-  const [selectedTickers, setSelectedTickers] = useState<string[]>([]);
+  const [isDemo, setIsDemo] = useState(true);
+  const [selectedTickers, setSelectedTickers] = useState<string[]>([DEMO_CANDIDATES.us[0]!.ticker]);
   const [assistantResult, setAssistantResult] = useState<AiSelectionAssist | null>(null);
   const assistant = trpc.selection.assist.useMutation();
   const screenInput = useMemo(() => ({ market, instrument, tickers: normalizeTickerList(poolText), filters }), [market, instrument, poolText, filters]);
-  const screening = trpc.selection.screen.useQuery(screenInput, { enabled: mode === "screen" && screenInput.tickers.length > 0, retry: false, staleTime: 0 });
+  const screening = trpc.selection.screen.useQuery(screenInput, { enabled: mode === "screen" && !isDemo && screenInput.tickers.length > 0, retry: false, staleTime: 0 });
   const config = MARKET_CONFIGURATION[market];
+  const demoCandidates = useMemo(() => DEMO_CANDIDATES[market].map(candidate => {
+    const passed = candidate.momentum60d !== null && candidate.aboveLongMa !== null && candidate.averageVolume20d !== null && candidate.momentum60d >= filters.minMomentumPct && (!filters.requireAboveLongMa || candidate.aboveLongMa) && candidate.averageVolume20d >= filters.minAverageVolume;
+    return { ...candidate, passed, reasons: [`示範 60 日動能 ${(candidate.momentum60d! * 100).toFixed(1)}%`, candidate.aboveLongMa ? "示範收盤價高於 60 日均線" : "示範收盤價低於 60 日均線", `示範 20 日平均量 ${Math.round(candidate.averageVolume20d!).toLocaleString()}`] };
+  }).sort((a, b) => Number(b.passed) - Number(a.passed) || (b.momentum60d ?? -Infinity) - (a.momentum60d ?? -Infinity)).slice(0, filters.maxCandidates), [market, filters]);
+  const showingDemo = mode === "screen" && isDemo;
+  const activeScreening = showingDemo ? { candidates: demoCandidates, dataAsOf: "示範時間點", warning: "這是用於操作預覽的合成示範資料；不連線市場資料、不代表歷史績效，也不能作為研究結論或投資建議。" } : screening.data;
   const selfTickers = normalizeTickerList(selfText);
   const invalidSelfTickers = selfTickers.filter(ticker => !belongsToMarket(ticker, market));
   const validSelfTickers = selfTickers.filter(ticker => belongsToMarket(ticker, market));
-  const displayedTickers = mode === "self" ? validSelfTickers : selectedTickers;
+  const displayedTickers = mode === "self" ? validSelfTickers : selectedTickers.filter(ticker => !showingDemo || demoCandidates.some(candidate => candidate.ticker === ticker && candidate.passed));
 
   const applyAssistant = async () => {
     const result = await assistant.mutateAsync({ intent: selfText });
@@ -49,37 +74,39 @@ export default function SelectionWorkbench() {
   };
 
   const toggleCandidate = (ticker: string) => setSelectedTickers(current => current.includes(ticker) ? current.filter(value => value !== ticker) : [...current, ticker].slice(0, 5));
+  const loadDemo = () => { setMarket("us"); setInstrument("stock"); setMode("screen"); setFilters(DEFAULT_SELECTION_FILTERS); setPoolText(""); setSelectedTickers([DEMO_CANDIDATES.us[0]!.ticker]); setAssistantResult(null); setIsDemo(true); };
+  const beginResearch = () => { setIsDemo(false); setPoolText(""); setSelectedTickers([]); };
   const readyForResearch = displayedTickers.length > 0 && instrument === "stock";
 
   return <main className="app-shell selection-shell">
     <header className="strategy-topbar">
       <div><p className="eyebrow"><WandSparkles size={15} /> Guided Selection</p><h1>從市場開始，<br />再讓規則挑出研究候選。</h1></div>
-      <div className="strategy-topbar-actions"><p><ShieldAlert size={17} />候選清單依你明示的研究池與公開日線規則排序，不是推薦、預測或買賣建議。</p><Link href="/" className="back-link"><ArrowLeft size={15} />單一情境模擬</Link></div>
+      <div className="strategy-topbar-actions"><p><ShieldAlert size={17} />候選清單依你明示的研究池與公開日線規則排序，不是推薦、預測或買賣建議。</p><div className="topbar-demo-actions"><Button type="button" variant="outline" className="demo-trigger" onClick={loadDemo}><Sparkles size={15} />載入互動示範</Button><Link href="/" className="back-link"><ArrowLeft size={15} />單一情境模擬</Link></div></div>
     </header>
 
     <section className="selection-layout">
       <section className="selection-card" aria-labelledby="selection-heading">
         <div className="selection-heading"><p className="section-kicker">01 / 市場與商品</p><h2 id="selection-heading">先限制研究邊界。</h2><p>每個選項都會決定代號格式、報價幣別、資料可得性及是否能進入目前的日線回測。</p></div>
-        <div className="selection-step"><span>市場</span><div className="choice-grid three">{(Object.keys(MARKET_CONFIGURATION) as SelectionMarket[]).map(value => <button type="button" key={value} className={market === value ? "choice-card active" : "choice-card"} onClick={() => { setMarket(value); setSelectedTickers([]); }}><strong>{MARKET_CONFIGURATION[value].label}</strong><small>{MARKET_CONFIGURATION[value].currency} · {MARKET_CONFIGURATION[value].format}</small></button>)}</div></div>
+        <div className="selection-step"><span>市場</span><div className="choice-grid three">{(Object.keys(MARKET_CONFIGURATION) as SelectionMarket[]).map(value => <button type="button" key={value} className={market === value ? "choice-card active" : "choice-card"} onClick={() => { setMarket(value); setSelectedTickers(isDemo ? [DEMO_CANDIDATES[value][0]!.ticker] : []); }}><strong>{MARKET_CONFIGURATION[value].label}</strong><small>{MARKET_CONFIGURATION[value].currency} · {MARKET_CONFIGURATION[value].format}</small></button>)}</div></div>
         <div className="selection-step"><span>商品類別</span><div className="choice-grid">{instrumentOptions.map(option => <button type="button" key={option.value} className={instrument === option.value ? "choice-card active" : "choice-card"} onClick={() => { setInstrument(option.value); setSelectedTickers([]); }}><strong>{option.label}</strong><small>{option.note}</small></button>)}</div></div>
         {instrument !== "stock" && <div className="selection-guardrail"><ShieldAlert size={18} /><p><strong>目前先停止金額型篩選與回測。</strong>期貨與股票期貨需有可驗證的乘數、保證金、到期、展期、交易時段與合約流動性資料；系統不會把股票日線套用到衍生商品。</p></div>}
       </section>
 
       <section className="selection-card" aria-label="選股方式">
         <div className="selection-heading"><p className="section-kicker">02 / 選股方式</p><h2>自己指定，或先定義篩選。</h2></div>
-        <div className="mode-toggle"><button type="button" className={mode === "self" ? "active" : ""} onClick={() => setMode("self")}><Bot size={15} />自選＋AI 協助</button><button type="button" className={mode === "screen" ? "active" : ""} onClick={() => setMode("screen")}><Filter size={15} />規則式候選</button></div>
-        {mode === "self" ? <div className="selection-mode-panel"><label className="selection-label"><span>代號或描述</span><textarea value={selfText} onChange={event => setSelfText(event.target.value)} placeholder={`輸入明確代號，例如 ${config.format}；也可描述你的研究條件，AI 只會轉譯已明示代號與條件。`} /><small>AI 不會由公司名稱、熱門程度或文字暗示猜測／推薦代號；無法識別時會要求你補充。</small></label><Button type="button" variant="outline" onClick={applyAssistant} disabled={!selfText.trim() || assistant.isPending}>{assistant.isPending ? "正在整理條件…" : <><Sparkles size={15} />以 AI 整理輸入</>}</Button>{assistantResult && <div className="assistant-result"><strong>AI 轉譯結果</strong><p>{assistantResult.clarification}</p><span>明確代號：{assistantResult.explicitTickers.join("、") || "未擷取"}</span>{assistantResult.unresolvedTerms.length > 0 && <small>仍待確認：{assistantResult.unresolvedTerms.join("、")}</small>}</div>}{assistant.error && <p className="selection-error">AI 目前無法整理輸入；你仍可直接以代號進行研究。</p>}</div> : <div className="selection-mode-panel"><label className="selection-label"><span>研究池代號（最多 10 檔）</span><textarea value={poolText} onChange={event => { setPoolText(event.target.value); setSelectedTickers([]); }} placeholder={`請自行輸入同一市場的研究池，例如 ${config.format}`} /><small>候選只會由此研究池篩出；系統沒有 point-in-time 成分股或下市標的資料，因此不能把結果稱為全市場選股。</small></label><div className="filter-grid"><label><span>最小 60 日動能（%）</span><input type="number" value={pctInput(filters.minMomentumPct)} onChange={event => setFilters({ ...filters, minMomentumPct: Number(event.target.value) / 100 })} /></label><label><span>最小 20 日平均量</span><input type="number" min="0" value={filters.minAverageVolume} onChange={event => setFilters({ ...filters, minAverageVolume: Number(event.target.value) })} /></label><label className="check-line"><input type="checkbox" checked={filters.requireAboveLongMa} onChange={event => setFilters({ ...filters, requireAboveLongMa: event.target.checked })} /> 收盤價高於 60 日均線</label><label><span>最多候選數</span><input type="number" min="1" max="10" value={filters.maxCandidates} onChange={event => setFilters({ ...filters, maxCandidates: Math.min(10, Math.max(1, Number(event.target.value))) })} /></label></div></div>}
+        <div className="mode-toggle"><button type="button" className={mode === "self" ? "active" : ""} onClick={() => { setMode("self"); setIsDemo(false); setSelectedTickers([]); }}><Bot size={15} />自選＋AI 協助</button><button type="button" className={mode === "screen" ? "active" : ""} onClick={() => { setMode("screen"); setIsDemo(false); setSelectedTickers([]); }}><Filter size={15} />規則式候選</button></div>
+        {mode === "self" ? <div className="selection-mode-panel"><label className="selection-label"><span>代號或描述</span><textarea value={selfText} onChange={event => setSelfText(event.target.value)} placeholder={`輸入明確代號，例如 ${config.format}；也可描述你的研究條件，AI 只會轉譯已明示代號與條件。`} /><small>AI 不會由公司名稱、熱門程度或文字暗示猜測／推薦代號；無法識別時會要求你補充。</small></label><Button type="button" variant="outline" onClick={applyAssistant} disabled={!selfText.trim() || assistant.isPending}>{assistant.isPending ? "正在整理條件…" : <><Sparkles size={15} />以 AI 整理輸入</>}</Button>{assistantResult && <div className="assistant-result"><strong>AI 轉譯結果</strong><p>{assistantResult.clarification}</p><span>明確代號：{assistantResult.explicitTickers.join("、") || "未擷取"}</span>{assistantResult.unresolvedTerms.length > 0 && <small>仍待確認：{assistantResult.unresolvedTerms.join("、")}</small>}</div>}{assistant.error && <p className="selection-error">AI 目前無法整理輸入；你仍可直接以代號進行研究。</p>}</div> : <div className="selection-mode-panel">{showingDemo ? <div className="demo-panel"><strong>可互動示範已載入</strong><p>切換市場、調整條件與勾選候選，即可預覽篩選行為；示範代號不會查詢市場資料，也不能帶入正式回測。</p><Button type="button" variant="outline" onClick={beginResearch}>開始正式研究</Button></div> : <label className="selection-label"><span>研究池代號（最多 10 檔）</span><textarea value={poolText} onChange={event => { setPoolText(event.target.value); setSelectedTickers([]); }} placeholder={`請自行輸入同一市場的研究池，例如 ${config.format}`} /><small>候選只會由此研究池篩出；系統沒有 point-in-time 成分股或下市標的資料，因此不能把結果稱為全市場選股。</small></label>}<div className="filter-grid"><label><span>最小 60 日動能（%）</span><input type="number" value={pctInput(filters.minMomentumPct)} onChange={event => setFilters({ ...filters, minMomentumPct: Number(event.target.value) / 100 })} /></label><label><span>最小 20 日平均量</span><input type="number" min="0" value={filters.minAverageVolume} onChange={event => setFilters({ ...filters, minAverageVolume: Number(event.target.value) })} /></label><label className="check-line"><input type="checkbox" checked={filters.requireAboveLongMa} onChange={event => setFilters({ ...filters, requireAboveLongMa: event.target.checked })} /> 收盤價高於 60 日均線</label><label><span>最多候選數</span><input type="number" min="1" max="10" value={filters.maxCandidates} onChange={event => setFilters({ ...filters, maxCandidates: Math.min(10, Math.max(1, Number(event.target.value))) })} /></label></div></div>}
       </section>
 
       <section className="selection-card selection-results" aria-live="polite">
         <div className="selection-heading"><p className="section-kicker">03 / 研究候選</p><h2>候選先可解釋，<br />再帶入回測。</h2></div>
         {mode === "self" && <div className="selection-summary"><ListFilter size={24} /><p>{selfTickers.length ? `已擷取 ${validSelfTickers.length} 個符合 ${config.label} 格式的明確代號；請確認它們為單純股票。` : "輸入明確交易所代號後，才會開啟下游研究工具。"}</p></div>}
         {mode === "self" && invalidSelfTickers.length > 0 && <p className="selection-error" role="alert">{invalidSelfTickers.join("、")} 不符合目前選擇的 {config.label} 代號格式，尚未帶入研究工具。請改選市場或修正代號。</p>}
-        {mode === "screen" && !poolText.trim() && <div className="selection-summary"><Lightbulb size={24} /><p>先輸入一組你定義的研究池，再用動能、均線與成交量條件篩選。候選排序不是推薦。</p></div>}
-        {screening.isFetching && <div className="loading-state compact"><span>正在讀取研究池的近期日線資料…</span></div>}
-        {screening.error && <div className="selection-error"><strong>目前無法完成候選排序</strong><p>{screening.error.message}</p></div>}
-        {mode === "screen" && screening.data && <><p className="selection-disclosure">資料截止日：{screening.data.dataAsOf}。{screening.data.warning}</p><div className="candidate-list">{screening.data.candidates.map(candidate => <label className={candidate.passed ? "candidate-row passed" : "candidate-row"} key={candidate.ticker}><input type="checkbox" disabled={!candidate.passed || instrument !== "stock"} checked={selectedTickers.includes(candidate.ticker)} onChange={() => toggleCandidate(candidate.ticker)} /><div><strong>{candidate.ticker}</strong><span>{candidate.name}</span><small>{candidate.reasons.join(" · ")}</small><small>資料列截止日：{candidate.lastDate} · 報價幣別：{candidate.quoteCurrency}</small>{candidate.dataWarning && <small className="warning">{candidate.dataWarning}</small>}</div><div className="candidate-metrics"><b className={candidate.passed ? "pass" : "fail"}>{candidate.passed ? "符合" : "未符合"}</b><span>{candidate.momentum60d === null ? "N/A" : `${(candidate.momentum60d * 100).toFixed(1)}%`}</span></div></label>)}</div></>}
-        {readyForResearch && <div className="handoff-card"><div><span>已選 {displayedTickers.length} 檔研究標的</span><strong>{displayedTickers.join(" · ")}</strong><small>會帶入後續表單，不會自動執行回測或生成投資建議。</small></div><div className="handoff-actions"><Link href={`/strategy?tickers=${encodeURIComponent(displayedTickers.join(","))}&currency=${config.currency}`}><Button type="button"><BarChartIcon />帶入策略回測 <ArrowRight size={15} /></Button></Link>{displayedTickers.length === 1 && <><Link href={routeFor("/", displayedTickers[0]!, config.currency)} className="handoff-link">單一情境</Link><Link href={routeFor("/advisor", displayedTickers[0]!, config.currency)} className="handoff-link">策略師</Link><Link href={routeFor("/contributions", displayedTickers[0]!, config.currency)} className="handoff-link">投入計畫</Link></>}</div></div>}
+        {mode === "screen" && !showingDemo && !poolText.trim() && <div className="selection-summary"><Lightbulb size={24} /><p>先輸入一組你定義的研究池，再用動能、均線與成交量條件篩選。候選排序不是推薦。</p></div>}
+        {screening.isFetching && !showingDemo && <div className="loading-state compact"><span>正在讀取研究池的近期日線資料…</span></div>}
+        {screening.error && !showingDemo && <div className="selection-error"><strong>目前無法完成候選排序</strong><p>{screening.error.message}</p></div>}
+        {mode === "screen" && activeScreening && <><p className={showingDemo ? "selection-disclosure demo-disclosure" : "selection-disclosure"}>{showingDemo ? "示範模式：" : "資料截止日："}{activeScreening.dataAsOf}。{activeScreening.warning}</p><div className="candidate-list">{activeScreening.candidates.map(candidate => <label className={candidate.passed ? "candidate-row passed" : "candidate-row"} key={candidate.ticker}><input type="checkbox" disabled={!candidate.passed || instrument !== "stock"} checked={selectedTickers.includes(candidate.ticker)} onChange={() => toggleCandidate(candidate.ticker)} /><div><strong>{candidate.ticker}</strong><span>{candidate.name}</span><small>{candidate.reasons.join(" · ")}</small><small>{showingDemo ? "示範時間點" : "資料列截止日"}：{candidate.lastDate} · 報價幣別：{candidate.quoteCurrency}</small>{candidate.dataWarning && <small className="warning">{candidate.dataWarning}</small>}</div><div className="candidate-metrics"><b className={candidate.passed ? "pass" : "fail"}>{candidate.passed ? "符合" : "未符合"}</b><span>{candidate.momentum60d === null ? "N/A" : `${(candidate.momentum60d * 100).toFixed(1)}%`}</span></div></label>)}</div></>}
+        {readyForResearch && <div className={showingDemo ? "handoff-card demo-handoff" : "handoff-card"}><div><span>{showingDemo ? `已勾選 ${displayedTickers.length} 檔示範候選` : `已選 ${displayedTickers.length} 檔研究標的`}</span><strong>{displayedTickers.join(" · ")}</strong><small>{showingDemo ? "這是帶入流程的視覺預覽；示範代號不會離開本頁，也不會執行回測。" : "會帶入後續表單，不會自動執行回測或生成投資建議。"}</small></div><div className="handoff-actions">{showingDemo ? <><Button type="button" disabled><BarChartIcon />預覽帶入策略回測 <ArrowRight size={15} /></Button>{displayedTickers.length === 1 && <><span className="handoff-link disabled">單一情境</span><span className="handoff-link disabled">策略師</span><span className="handoff-link disabled">投入計畫</span></>}</> : <><Link href={`/strategy?tickers=${encodeURIComponent(displayedTickers.join(","))}&currency=${config.currency}`}><Button type="button"><BarChartIcon />帶入策略回測 <ArrowRight size={15} /></Button></Link>{displayedTickers.length === 1 && <><Link href={routeFor("/", displayedTickers[0]!, config.currency)} className="handoff-link">單一情境</Link><Link href={routeFor("/advisor", displayedTickers[0]!, config.currency)} className="handoff-link">策略師</Link><Link href={routeFor("/contributions", displayedTickers[0]!, config.currency)} className="handoff-link">投入計畫</Link></>}</>}</div></div>}
         {displayedTickers.length > 5 && <p className="selection-error">策略回測目前最多帶入 5 檔標的，請移除部分候選。</p>}
       </section>
     </section>
