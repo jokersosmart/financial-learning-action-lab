@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { ArrowLeft, ArrowRight, Bot, Check, Filter, Info, Lightbulb, ListFilter, RotateCcw, Scale, ShieldAlert, Sparkles, WandSparkles, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Bot, Check, ChevronLeft, ChevronRight, Filter, GripVertical, Info, Lightbulb, ListFilter, RotateCcw, Scale, ShieldAlert, Sparkles, WandSparkles, X } from "lucide-react";
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -9,6 +9,13 @@ import { belongsToMarket, DEFAULT_SELECTION_FILTERS, MARKET_CONFIGURATION, norma
 
 type SelectionMode = "self" | "screen";
 type DemoTransition = "idle" | "leaving" | "entering";
+type DemoGuideStep = 0 | 1 | 2 | 3;
+
+const DEMO_COMPARISON_METRICS = [
+  { key: "momentum" as const, label: "60 日動能", getValue: (candidate: SelectionCandidate) => candidate.momentum60d ?? 0, format: (value: number) => `${(value * 100).toFixed(1)}%` },
+  { key: "price" as const, label: "示範價格", getValue: (candidate: SelectionCandidate) => candidate.lastClose ?? 0, format: (value: number) => value.toLocaleString() },
+  { key: "volume" as const, label: "20 日平均量", getValue: (candidate: SelectionCandidate) => candidate.averageVolume20d ?? 0, format: (value: number) => Math.round(value).toLocaleString() },
+];
 
 const instrumentOptions: Array<{ value: SelectionInstrument; label: string; note: string }> = [
   { value: "stock", label: "單純股票", note: "可用日線篩選並帶入既有模擬與回測。" },
@@ -80,6 +87,17 @@ export function buildDemoSparklineSeries(candidate: SelectionCandidate) {
   return wobble.map((offset, index) => Number((100 * (1 + momentum * (index / (wobble.length - 1)) + offset)).toFixed(2)));
 }
 
+export function getLargestDemoComparisonDifference(candidates: SelectionCandidate[]) {
+  if (candidates.length < 2) return null;
+  const comparisons = DEMO_COMPARISON_METRICS.map(metric => {
+    const values = candidates.map(metric.getValue).filter(Number.isFinite);
+    const minimum = Math.min(...values);
+    const maximum = Math.max(...values);
+    return { ...metric, minimum, maximum, relativeSpread: (maximum - minimum) / Math.max(Math.abs(maximum), Math.abs(minimum), 1) };
+  });
+  return comparisons.reduce((largest, current) => current.relativeSpread > largest.relativeSpread ? current : largest);
+}
+
 function DemoSparkline({ candidate }: { candidate: SelectionCandidate }) {
   const values = buildDemoSparklineSeries(candidate);
   const min = Math.min(...values);
@@ -118,6 +136,16 @@ function DemoCandidateReasonTooltip({ candidate, filters, isCompared, comparison
   </Tooltip>;
 }
 
+function DemoOperationGuide({ step, isPlaying, onPlay }: { step: DemoGuideStep; isPlaying: boolean; onPlay: () => void }) {
+  const steps: Array<[Exclude<DemoGuideStep, 0>, string, string]> = [[1, "開啟候選理由", "點候選旁的資訊圖示。"], [2, "加入並拖曳比較", "最多選三檔，再拖曳調整順序。"], [3, "閱讀差異高亮", "查看相對差異最大的合成數值。"]];
+  return <aside className={`demo-guide ${isPlaying ? "is-playing" : ""}`} aria-label="示範比較操作導覽" aria-live="polite"><div className="demo-guide-heading"><div><strong>操作導覽</strong><small>所有步驟都只操作合成示範資料。</small></div><Button type="button" variant="ghost" className="demo-guide-play" onClick={onPlay} disabled={isPlaying}>{isPlaying ? "導覽播放中…" : "播放操作導覽"}</Button></div><ol>{steps.map(([number, title, note]) => <li key={number} className={step === number ? "active" : step > number ? "complete" : ""}><span>{number}</span><div><strong>{title}</strong><small>{note}</small></div></li>)}</ol></aside>;
+}
+
+function DemoComparisonBoard({ candidates, draggingTicker, onDraggingChange, onRemove, onReorder, onMove }: { candidates: SelectionCandidate[]; draggingTicker: string | null; onDraggingChange: (ticker: string | null) => void; onRemove: (ticker: string) => void; onReorder: (source: string, target: string) => void; onMove: (ticker: string, offset: -1 | 1) => void }) {
+  const largestDifference = getLargestDemoComparisonDifference(candidates);
+  return <section className="demo-comparison enhanced" aria-label="示範候選比較卡"><div><p className="section-kicker">Comparison / 合成示範</p><h3>並排比較 {candidates.length}/3</h3><small>拖曳卡片調整順序；也可用卡片內前後排列按鈕。僅比較合成示範數值，不連線市場資料、不產生回測或投資建議。</small>{largestDifference && <p className="comparison-difference-summary" role="status"><Sparkles size={13} />差異高亮：<strong>{largestDifference.label}</strong>在已比較候選的相對差異最大（範圍 {largestDifference.format(largestDifference.minimum)} 至 {largestDifference.format(largestDifference.maximum)}）。</p>}</div><div className="demo-comparison-grid">{candidates.map((candidate, index) => <article key={candidate.ticker} draggable className={draggingTicker === candidate.ticker ? "is-dragging" : ""} onDragStart={event => { onDraggingChange(candidate.ticker); event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", candidate.ticker); }} onDragOver={event => event.preventDefault()} onDrop={() => { if (draggingTicker) onReorder(draggingTicker, candidate.ticker); onDraggingChange(null); }} onDragEnd={() => onDraggingChange(null)}><div className="comparison-card-controls"><span className="comparison-drag-handle" aria-label={`${candidate.ticker} 可拖曳排序`}><GripVertical size={15} /></span><button type="button" aria-label={`將 ${candidate.ticker} 往前排列`} disabled={index === 0} onClick={() => onMove(candidate.ticker, -1)}><ChevronLeft size={13} /></button><button type="button" aria-label={`將 ${candidate.ticker} 往後排列`} disabled={index === candidates.length - 1} onClick={() => onMove(candidate.ticker, 1)}><ChevronRight size={13} /></button><button type="button" aria-label={`從比較移除 ${candidate.ticker}`} onClick={() => onRemove(candidate.ticker)}><X size={13} /></button></div><strong>{candidate.ticker}</strong><span>{candidate.name}</span><DemoSparkline candidate={candidate} />{DEMO_COMPARISON_METRICS.map(metric => <small key={metric.key} className={largestDifference?.key === metric.key ? "largest-difference" : ""}>{metric.label}：{metric.format(metric.getValue(candidate))}{largestDifference?.key === metric.key && <b>差異最大</b>}</small>)}</article>)}</div></section>;
+}
+
 export default function SelectionWorkbench() {
   const [market, setMarket] = useState<SelectionMarket>("us");
   const [instrument, setInstrument] = useState<SelectionInstrument>("stock");
@@ -130,6 +158,9 @@ export default function SelectionWorkbench() {
   const [isResearchConfirmOpen, setIsResearchConfirmOpen] = useState(false);
   const [selectedTickers, setSelectedTickers] = useState<string[]>([DEMO_CANDIDATES.us[0]!.ticker]);
   const [comparedTickers, setComparedTickers] = useState<string[]>([]);
+  const [draggingComparisonTicker, setDraggingComparisonTicker] = useState<string | null>(null);
+  const [demoGuideStep, setDemoGuideStep] = useState<DemoGuideStep>(0);
+  const [isDemoGuidePlaying, setIsDemoGuidePlaying] = useState(false);
   const [assistantResult, setAssistantResult] = useState<AiSelectionAssist | null>(null);
   const assistant = trpc.selection.assist.useMutation();
   const screenInput = useMemo(() => ({ market, instrument, tickers: normalizeTickerList(poolText), filters }), [market, instrument, poolText, filters]);
@@ -139,6 +170,8 @@ export default function SelectionWorkbench() {
     const passed = candidate.momentum60d !== null && candidate.aboveLongMa !== null && candidate.averageVolume20d !== null && candidate.momentum60d >= filters.minMomentumPct && (!filters.requireAboveLongMa || candidate.aboveLongMa) && candidate.averageVolume20d >= filters.minAverageVolume;
     return { ...candidate, passed, reasons: [`示範 60 日動能 ${(candidate.momentum60d! * 100).toFixed(1)}%`, candidate.aboveLongMa ? "示範收盤價高於 60 日均線" : "示範收盤價低於 60 日均線", `示範 20 日平均量 ${Math.round(candidate.averageVolume20d!).toLocaleString()}`] };
   }).sort((a, b) => Number(b.passed) - Number(a.passed) || (b.momentum60d ?? -Infinity) - (a.momentum60d ?? -Infinity)).slice(0, filters.maxCandidates), [market, filters]);
+  const comparedCandidates = useMemo(() => comparedTickers.map(ticker => demoCandidates.find(candidate => candidate.ticker === ticker)).filter((candidate): candidate is SelectionCandidate => Boolean(candidate)), [comparedTickers, demoCandidates]);
+  const largestDemoDifference = useMemo(() => getLargestDemoComparisonDifference(comparedCandidates), [comparedCandidates]);
   const showingDemo = mode === "screen" && isDemo;
   const activeScreening = showingDemo ? { candidates: demoCandidates, dataAsOf: "示範時間點", warning: "這是用於操作預覽的合成示範資料；不連線市場資料、不代表歷史績效，也不能作為研究結論或投資建議。" } : screening.data;
   const selfTickers = normalizeTickerList(selfText);
@@ -158,6 +191,37 @@ export default function SelectionWorkbench() {
 
   const toggleCandidate = (ticker: string) => setSelectedTickers(current => current.includes(ticker) ? current.filter(value => value !== ticker) : [...current, ticker].slice(0, 5));
   const toggleComparison = (ticker: string) => setComparedTickers(current => current.includes(ticker) ? current.filter(value => value !== ticker) : current.length >= 3 ? current : [...current, ticker]);
+  const reorderComparison = (sourceTicker: string, targetTicker: string) => setComparedTickers(current => {
+    const sourceIndex = current.indexOf(sourceTicker);
+    const targetIndex = current.indexOf(targetTicker);
+    if (sourceIndex < 0 || targetIndex < 0 || sourceIndex === targetIndex) return current;
+    const next = [...current];
+    const [moved] = next.splice(sourceIndex, 1);
+    next.splice(targetIndex, 0, moved!);
+    return next;
+  });
+  const moveComparison = (ticker: string, offset: -1 | 1) => setComparedTickers(current => {
+    const index = current.indexOf(ticker);
+    const targetIndex = index + offset;
+    if (index < 0 || targetIndex < 0 || targetIndex >= current.length) return current;
+    const next = [...current];
+    [next[index], next[targetIndex]] = [next[targetIndex]!, next[index]!];
+    return next;
+  });
+  const playDemoGuide = () => {
+    if (isDemoGuidePlaying) return;
+    const reduceMotion = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    setIsDemoGuidePlaying(true);
+    if (reduceMotion) {
+      setDemoGuideStep(3);
+      window.setTimeout(() => { setDemoGuideStep(0); setIsDemoGuidePlaying(false); }, 1000);
+      return;
+    }
+    setDemoGuideStep(1);
+    window.setTimeout(() => setDemoGuideStep(2), 850);
+    window.setTimeout(() => setDemoGuideStep(3), 1700);
+    window.setTimeout(() => { setDemoGuideStep(0); setIsDemoGuidePlaying(false); }, 2700);
+  };
   const loadDemo = () => {
     setMarket("us");
     setInstrument("stock");
@@ -167,6 +231,9 @@ export default function SelectionWorkbench() {
     setPoolText("");
     setSelectedTickers([DEMO_CANDIDATES.us[0]!.ticker]);
     setComparedTickers([]);
+    setDraggingComparisonTicker(null);
+    setDemoGuideStep(0);
+    setIsDemoGuidePlaying(false);
     setAssistantResult(null);
     setTransition("idle");
     setIsResearchConfirmOpen(false);
@@ -230,11 +297,13 @@ export default function SelectionWorkbench() {
 
       <section className={`selection-card selection-results ${transitionClass}`} aria-live="polite">
         <div className="selection-heading"><p className="section-kicker">03 / 研究候選</p><h2>候選先可解釋，<br />再帶入回測。</h2></div>
+        {showingDemo && <DemoOperationGuide step={demoGuideStep} isPlaying={isDemoGuidePlaying} onPlay={playDemoGuide} />}
         {mode === "self" && <div className="selection-summary"><ListFilter size={24} /><p>{selfTickers.length ? `已擷取 ${validSelfTickers.length} 個符合 ${config.label} 格式的明確代號；請確認它們為單純股票。` : "輸入明確交易所代號後，才會開啟下游研究工具。"}</p></div>}
         {mode === "self" && invalidSelfTickers.length > 0 && <p className="selection-error" role="alert">{invalidSelfTickers.join("、")} 不符合目前選擇的 {config.label} 代號格式，尚未帶入研究工具。請改選市場或修正代號。</p>}
         {mode === "screen" && !showingDemo && !poolText.trim() && <div className="selection-summary"><Lightbulb size={24} /><p>先輸入一組你定義的研究池，再用動能、均線與成交量條件篩選。候選排序不是推薦。</p></div>}
         {screening.isFetching && !showingDemo && <div className="loading-state compact"><span>正在讀取研究池的近期日線資料…</span></div>}
         {screening.error && !showingDemo && <div className="selection-error"><strong>目前無法完成候選排序</strong><p>{screening.error.message}</p></div>}
+        {showingDemo && comparedCandidates.length > 0 && <DemoComparisonBoard candidates={comparedCandidates} draggingTicker={draggingComparisonTicker} onDraggingChange={setDraggingComparisonTicker} onRemove={toggleComparison} onReorder={reorderComparison} onMove={moveComparison} />}
         {mode === "screen" && activeScreening && <><p className={showingDemo ? "selection-disclosure demo-disclosure" : "selection-disclosure"}>{showingDemo ? "示範模式：" : "資料截止日："}{activeScreening.dataAsOf}。{activeScreening.warning}</p>{showingDemo && comparedTickers.length > 0 && <section className="demo-comparison" aria-label="示範候選比較"><div><p className="section-kicker">Comparison / 合成示範</p><h3>並排比較 {comparedTickers.length}/3</h3><small>僅比較合成示範數值；不連線市場資料、不產生回測或投資建議。</small></div><div className="demo-comparison-grid">{comparedTickers.map(ticker => { const candidate = demoCandidates.find(item => item.ticker === ticker); return candidate ? <article key={ticker}><button type="button" aria-label={`從比較移除 ${ticker}`} onClick={() => toggleComparison(ticker)}><X size={13} /></button><strong>{candidate.ticker}</strong><span>{candidate.name}</span><DemoSparkline candidate={candidate} /><small>60 日動能：{candidate.momentum60d === null ? "N/A" : `${(candidate.momentum60d * 100).toFixed(1)}%`}</small></article> : null; })}</div></section>}<div className="candidate-list">{activeScreening.candidates.map(candidate => <label className={candidate.passed ? "candidate-row passed" : "candidate-row"} key={candidate.ticker}><input type="checkbox" disabled={!candidate.passed || instrument !== "stock"} checked={selectedTickers.includes(candidate.ticker)} onChange={() => toggleCandidate(candidate.ticker)} /><div><div className="candidate-name-line"><strong>{candidate.ticker}</strong>{showingDemo && <DemoCandidateReasonTooltip candidate={candidate} filters={filters} isCompared={comparedTickers.includes(candidate.ticker)} comparisonFull={comparedTickers.length >= 3} onToggleComparison={toggleComparison} />}</div><span>{candidate.name}</span><small>{candidate.reasons.join(" · ")}</small><small>{showingDemo ? "示範時間點" : "資料列截止日"}：{candidate.lastDate} · 報價幣別：{candidate.quoteCurrency}</small>{candidate.dataWarning && <small className="warning">{candidate.dataWarning}</small>}</div><div className="candidate-metrics"><b className={candidate.passed ? "pass" : "fail"}>{candidate.passed ? "符合" : "未符合"}</b><span>{candidate.momentum60d === null ? "N/A" : `${(candidate.momentum60d * 100).toFixed(1)}%`}</span></div></label>)}</div></>}
         {readyForResearch && <div className={showingDemo ? "handoff-card demo-handoff" : "handoff-card"}><div><span>{showingDemo ? `已勾選 ${displayedTickers.length} 檔示範候選` : `已選 ${displayedTickers.length} 檔研究標的`}</span><strong>{displayedTickers.join(" · ")}</strong><small>{showingDemo ? "這是帶入流程的視覺預覽；示範代號不會離開本頁，也不會執行回測。" : "會帶入後續表單，不會自動執行回測或生成投資建議。"}</small></div><div className="handoff-actions">{showingDemo ? <><Button type="button" disabled><BarChartIcon />預覽帶入策略回測 <ArrowRight size={15} /></Button>{displayedTickers.length === 1 && <><span className="handoff-link disabled">單一情境</span><span className="handoff-link disabled">策略師</span><span className="handoff-link disabled">投入計畫</span></>}</> : <><Link href={`/strategy?tickers=${encodeURIComponent(displayedTickers.join(","))}&currency=${config.currency}`}><Button type="button"><BarChartIcon />帶入策略回測 <ArrowRight size={15} /></Button></Link>{displayedTickers.length === 1 && <><Link href={routeFor("/", displayedTickers[0]!, config.currency)} className="handoff-link">單一情境</Link><Link href={routeFor("/advisor", displayedTickers[0]!, config.currency)} className="handoff-link">策略師</Link><Link href={routeFor("/contributions", displayedTickers[0]!, config.currency)} className="handoff-link">投入計畫</Link></>}</>}</div></div>}
         {displayedTickers.length > 5 && <p className="selection-error">策略回測目前最多帶入 5 檔標的，請移除部分候選。</p>}

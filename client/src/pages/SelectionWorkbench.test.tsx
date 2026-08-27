@@ -75,7 +75,7 @@ describe("guided selection workbench", () => {
   it("loads a clearly labelled interactive demo without enabling a market-data handoff", async () => {
     render(<SelectionWorkbench />);
     expect(screen.getByText("可互動示範已載入")).toBeInTheDocument();
-    expect(screen.getByText(/合成示範資料/)).toBeInTheDocument();
+    expect(screen.getAllByText(/合成示範資料/).length).toBeGreaterThan(0);
     expect(screen.getAllByText("SIM-US-A")).toHaveLength(2);
     expect(screen.getByRole("button", { name: /預覽帶入策略回測/ })).toBeDisabled();
     fireEvent.change(screen.getByRole("spinbutton", { name: /最小 60 日動能/ }), { target: { value: "20" } });
@@ -104,12 +104,36 @@ describe("guided selection workbench", () => {
     fireEvent.focus(screen.getByRole("button", { name: /查看 SIM-US-A 的篩選理由/ }));
     await waitFor(() => expect(screen.getAllByRole("button", { name: "加入比較" }).length).toBeGreaterThan(0));
     fireEvent.click(screen.getAllByRole("button", { name: "加入比較" })[0]!);
-    expect(screen.getByRole("region", { name: "示範候選比較" })).toHaveTextContent("並排比較 1/3");
+    expect(screen.getByRole("region", { name: "示範候選比較卡" })).toHaveTextContent("並排比較 1/3");
     expect(screen.getAllByLabelText("SIM-US-A 合成示範趨勢，非市場資料").length).toBeGreaterThan(0);
     fireEvent.focus(screen.getByRole("button", { name: /查看 SIM-US-B 的篩選理由/ }));
     await waitFor(() => expect(screen.getAllByRole("button", { name: "加入比較" }).length).toBeGreaterThan(0));
     fireEvent.click(screen.getAllByRole("button", { name: "加入比較" })[0]!);
-    expect(screen.getByRole("region", { name: "示範候選比較" })).toHaveTextContent("並排比較 2/3");
+    expect(screen.getByRole("region", { name: "示範候選比較卡" })).toHaveTextContent("並排比較 2/3");
+  });
+
+  it("supports accessible comparison ordering and highlights the largest synthetic difference", async () => {
+    render(<SelectionWorkbench />);
+    fireEvent.focus(screen.getByRole("button", { name: /查看 SIM-US-A 的篩選理由/ }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "加入比較" }).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByRole("button", { name: "加入比較" })[0]!);
+    fireEvent.focus(screen.getByRole("button", { name: /查看 SIM-US-B 的篩選理由/ }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "加入比較" }).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByRole("button", { name: "加入比較" })[0]!);
+    const board = screen.getByRole("region", { name: "示範候選比較卡" });
+    expect(board.querySelectorAll('article[draggable="true"]')).toHaveLength(2);
+    expect(board).toHaveTextContent("差異高亮：");
+    expect(board.querySelectorAll(".largest-difference").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "將 SIM-US-B 往前排列" }));
+    expect(board.textContent!.indexOf("SIM-US-B")).toBeLessThan(board.textContent!.indexOf("SIM-US-A"));
+  });
+
+  it("plays a labelled synthetic-data comparison guide without beginning formal research", () => {
+    render(<SelectionWorkbench />);
+    fireEvent.click(screen.getByRole("button", { name: "播放操作導覽" }));
+    expect(screen.getByRole("button", { name: "導覽播放中…" })).toBeDisabled();
+    expect(screen.getByRole("complementary", { name: "示範比較操作導覽" })).toHaveTextContent("所有步驟都只操作合成示範資料");
+    expect(screen.getByText("可互動示範已載入")).toBeInTheDocument();
   });
 
   it("closes an open demo tooltip from its touch-friendly close control", async () => {
