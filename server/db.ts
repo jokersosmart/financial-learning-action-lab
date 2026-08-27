@@ -1,6 +1,6 @@
-import { eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { InsertUser, users } from "../drizzle/schema";
+import { InsertResearchNote, InsertUser, researchNotes, users } from "../drizzle/schema";
 import { ENV } from './_core/env';
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -89,4 +89,84 @@ export async function getUserByOpenId(openId: string) {
   return result.length > 0 ? result[0] : undefined;
 }
 
-// TODO: add feature queries here as your schema grows.
+export const researchWorkspaces = ["scenario", "strategy", "contribution", "advisor", "selection"] as const;
+export type ResearchWorkspace = (typeof researchWorkspaces)[number];
+
+type ResearchNotePayload = {
+  title: string;
+  settingsJson: string;
+};
+
+function requireDb<T>(db: T | null): T {
+  if (!db) throw new Error("DATABASE_UNAVAILABLE");
+  return db;
+}
+
+export async function listResearchNotes(userId: number, workspace?: ResearchWorkspace) {
+  const db = requireDb(await getDb());
+  const condition = workspace
+    ? and(eq(researchNotes.userId, userId), eq(researchNotes.workspace, workspace))
+    : eq(researchNotes.userId, userId);
+
+  return db
+    .select({
+      id: researchNotes.id,
+      workspace: researchNotes.workspace,
+      title: researchNotes.title,
+      settingsJson: researchNotes.settingsJson,
+      createdAt: researchNotes.createdAt,
+      updatedAt: researchNotes.updatedAt,
+    })
+    .from(researchNotes)
+    .where(condition)
+    .orderBy(desc(researchNotes.updatedAt), desc(researchNotes.id))
+    .limit(50);
+}
+
+export async function createResearchNote(userId: number, workspace: ResearchWorkspace, payload: ResearchNotePayload) {
+  const db = requireDb(await getDb());
+  const values: InsertResearchNote = { userId, workspace, ...payload };
+  const result = await db.insert(researchNotes).values(values);
+  const insertedId = Number(result[0]?.insertId);
+
+  if (!Number.isInteger(insertedId) || insertedId < 1) throw new Error("RESEARCH_NOTE_CREATE_FAILED");
+  return getResearchNoteForUser(userId, insertedId);
+}
+
+export async function getResearchNoteForUser(userId: number, id: number) {
+  const db = requireDb(await getDb());
+  const results = await db
+    .select({
+      id: researchNotes.id,
+      workspace: researchNotes.workspace,
+      title: researchNotes.title,
+      settingsJson: researchNotes.settingsJson,
+      createdAt: researchNotes.createdAt,
+      updatedAt: researchNotes.updatedAt,
+    })
+    .from(researchNotes)
+    .where(and(eq(researchNotes.id, id), eq(researchNotes.userId, userId)))
+    .limit(1);
+
+  return results[0] ?? null;
+}
+
+export async function updateResearchNote(userId: number, id: number, payload: ResearchNotePayload) {
+  const db = requireDb(await getDb());
+  const result = await db
+    .update(researchNotes)
+    .set(payload)
+    .where(and(eq(researchNotes.id, id), eq(researchNotes.userId, userId)));
+
+  if (result[0]?.affectedRows !== 1) return null;
+  return getResearchNoteForUser(userId, id);
+}
+
+export async function removeResearchNote(userId: number, id: number) {
+  const db = requireDb(await getDb());
+  const result = await db
+    .delete(researchNotes)
+    .where(and(eq(researchNotes.id, id), eq(researchNotes.userId, userId)));
+
+  return result[0]?.affectedRows === 1;
+}

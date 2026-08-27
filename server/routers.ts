@@ -1,13 +1,15 @@
 import { z } from "zod";
+import { TRPCError } from "@trpc/server";
 import { COOKIE_NAME } from "@shared/const";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
-import { publicProcedure, router } from "./_core/trpc";
+import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { createSimulationPreview } from "./simulationEngine";
 import { createStrategyPreview } from "./strategyEngine";
 import { createContributionPreview } from "./contributionEngine";
 import { createAdvisorPreview } from "./advisorEngine";
 import { assistSelection, screenCandidates } from "./selectionEngine";
+import { createResearchNote, listResearchNotes, removeResearchNote, researchWorkspaces, updateResearchNote } from "./db";
 
 const simulationInputSchema = z.object({
   ticker: z.string().trim().min(1).max(16).transform(value => value.toUpperCase()),
@@ -95,6 +97,26 @@ const selectionFiltersSchema = z.object({
   maxCandidates: z.number().int().min(1).max(10),
 });
 
+const researchWorkspaceSchema = z.enum(researchWorkspaces);
+const researchNoteDetailsSchema = z.object({
+  title: z.string().trim().min(1, "請為這組研究假設命名。").max(100),
+  settingsJson: z.string().min(2).max(12_000),
+});
+
+function validateResearchSettings(input: { settingsJson: string }, context: z.RefinementCtx) {
+  try {
+    const parsed = JSON.parse(input.settingsJson) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      context.addIssue({ code: "custom", message: "研究設定必須是可序列化的物件。", path: ["settingsJson"] });
+    }
+  } catch {
+    context.addIssue({ code: "custom", message: "研究設定格式無法讀取，請重新載入後再儲存。", path: ["settingsJson"] });
+  }
+}
+
+const researchNotePayloadSchema = researchNoteDetailsSchema.extend({ workspace: researchWorkspaceSchema }).superRefine(validateResearchSettings);
+const researchNoteUpdateSchema = researchNoteDetailsSchema.extend({ id: z.number().int().positive() }).superRefine(validateResearchSettings);
+
 function translateSimulationError(error: unknown) {
   const message = error instanceof Error ? error.message : "UNKNOWN";
   if (message === "OUT_OF_RANGE") return new Error("輸入日期晚於可取得的歷史資料範圍，無法建立可信模擬。");
@@ -162,6 +184,26 @@ export const appRouter = router({
   selection: router({
     assist: publicProcedure.input(z.object({ intent: z.string().trim().min(1).max(800) })).mutation(async ({ input }) => assistSelection(input.intent)),
     screen: publicProcedure.input(z.object({ market: selectionMarketSchema, instrument: selectionInstrumentSchema, tickers: z.array(z.string().trim().min(1).max(16)).min(1).max(10), filters: selectionFiltersSchema })).query(async ({ input }) => screenCandidates(input)),
+  }),
+  researchNotes: router({
+    list: protectedProcedure.input(z.object({ workspace: researchWorkspaceSchema.optional() }).optional()).query(async ({ ctx, input }) => {
+      return listResearchNotes(ctx.user.id, input?.workspace);
+    }),
+    create: protectedProcedure.input(researchNotePayloadSchema).mutation(async ({ ctx, input }) => {
+      const note = await createResearchNote(ctx.user.id, input.workspace, { title: input.title, settingsJson: input.settingsJson });
+      if (!note) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "研究筆記暫時無法建立，請稍後再試。" });
+      return note;
+    }),
+    update: protectedProcedure.input(researchNoteUpdateSchema).mutation(async ({ ctx, input }) => {
+      const note = await updateResearchNote(ctx.user.id, input.id, { title: input.title, settingsJson: input.settingsJson });
+      if (!note) throw new TRPCError({ code: "NOT_FOUND", message: "找不到此研究筆記，或你沒有修改權限。" });
+      return note;
+    }),
+    remove: protectedProcedure.input(z.object({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      const success = await removeResearchNote(ctx.user.id, input.id);
+      if (!success) throw new TRPCError({ code: "NOT_FOUND", message: "找不到此研究筆記，或你沒有刪除權限。" });
+      return { success: true } as const;
+    }),
   }),
 });
 

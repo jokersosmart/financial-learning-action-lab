@@ -1,4 +1,4 @@
-import { int, mysqlEnum, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
+import { index, int, mysqlEnum, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
 
 /**
  * Core user table backing auth flow.
@@ -25,4 +25,17 @@ export const users = mysqlTable("users", {
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
 
-// TODO: Add your tables here
+export const researchNotes = mysqlTable("research_notes", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  workspace: mysqlEnum("workspace", ["scenario", "strategy", "contribution", "advisor", "selection"]).notNull(),
+  title: varchar("title", { length: 100 }).notNull(),
+  settingsJson: text("settingsJson").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({
+  userWorkspaceUpdatedIdx: index("research_notes_user_workspace_updated_idx").on(table.userId, table.workspace, table.updatedAt),
+}));
+
+export type ResearchNote = typeof researchNotes.$inferSelect;
+export type InsertResearchNote = typeof researchNotes.$inferInsert;

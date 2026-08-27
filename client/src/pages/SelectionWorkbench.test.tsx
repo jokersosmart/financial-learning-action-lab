@@ -23,6 +23,11 @@ vi.mock("@/lib/trpc", () => ({
     },
   },
 }));
+vi.mock("@/components/ResearchLearningTools", () => ({
+  FieldLabel: ({ title }: { title: string }) => React.createElement("span", null, title),
+  WorkspaceOnboardingTour: () => React.createElement("div", { "data-testid": "onboarding-tour" }, "新手導覽"),
+  ResearchNotebook: () => React.createElement("div", { "data-testid": "research-notebook" }, "研究筆記"),
+}));
 
 import SelectionWorkbench, { buildDemoComparisonReportSvg, buildDemoComparisonShareHash, buildDemoSelectionCsv, buildDemoSparklineSeries, DEMO_COMPARISON_UNDO_MS, DEMO_EXPORT_NOTE_LIMIT, DEMO_EXPORT_TITLE_LIMIT, DEMO_EXPORT_WATERMARK_LIMIT, DEMO_TOOLTIP_DELAY_MS, DEMO_WATERMARK_OPACITY_MAX, DEMO_WATERMARK_OPACITY_MIN, DEMO_WATERMARK_PREFERENCES_KEY, getDemoComparisonMeanDifference, getDemoSyntheticMarketBaselineDifference, parseDemoComparisonShareHash } from "./SelectionWorkbench";
 

@@ -5,6 +5,7 @@ import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { CandlestickPanel } from "@/components/CandlestickPanel";
 import { InputGuardrail, ResearchFieldGuide } from "@/components/ResearchFieldGuide";
+import { FieldLabel, ResearchNotebook, WorkspaceOnboardingTour } from "@/components/ResearchLearningTools";
 import { trpc } from "@/lib/trpc";
 
 type ReturnBasis = "price" | "total_return";
@@ -38,6 +39,42 @@ const initialForm: StrategyForm = {
   exitRule: "short_ma",
   transactionCostBps: 10,
 };
+
+const strategyTour = [
+  { title: "用範例看懂規則先於結果", description: "本頁範例把固定股票池、動能、均線與月度再平衡寫成一組可重播的歷史規則。", hint: "範例股票池只用於教學，仍有存活者偏誤，不是推薦清單。" },
+  { title: "先界定股票池與時間", description: "股票池決定可比較的候選，開始日決定暖機與資料範圍；本金只改變金額尺度。", hint: "先確認資料邊界，再閱讀終值或年化數字。" },
+  { title: "讓快慢規則保持可解釋", description: "動能、短均線、長均線、再平衡與成本共同決定交易路徑；短均線必須小於長均線。", hint: "載入範例或筆記只更新設定，仍要手動開始重播。" },
+] as const;
+
+const strategyNoteFields = [
+  { key: "universeText", label: "股票池" }, { key: "startDate", label: "回測開始日" },
+  { key: "initialAmount", label: "初始本金", format: (value: unknown) => typeof value === "number" ? value.toLocaleString("zh-TW") : "—" },
+  { key: "momentumLookback", label: "動能天數", format: (value: unknown) => typeof value === "number" ? `${value} 日` : "—" },
+  { key: "shortMaWindow", label: "短均線", format: (value: unknown) => typeof value === "number" ? `${value} 日` : "—" },
+  { key: "longMaWindow", label: "長均線", format: (value: unknown) => typeof value === "number" ? `${value} 日` : "—" },
+  { key: "rebalanceFrequency", label: "再平衡", format: (value: unknown) => value === "quarterly" ? "每季" : "每月" },
+] as const;
+
+function readStrategySettings(settings: Record<string, unknown>): StrategyForm {
+  const numberInRange = (value: unknown, fallback: number, min: number, max: number) => typeof value === "number" && Number.isFinite(value) && value >= min && value <= max ? value : fallback;
+  const currencies = ["USD", "HKD", "TWD", "EUR", "JPY"];
+  const shortMaWindow = numberInRange(settings.shortMaWindow, initialForm.shortMaWindow, 5, 120);
+  const longMaWindow = Math.max(shortMaWindow + 1, numberInRange(settings.longMaWindow, initialForm.longMaWindow, 20, 252));
+  return {
+    universeText: typeof settings.universeText === "string" && settings.universeText.trim() ? settings.universeText.slice(0, 120) : initialForm.universeText,
+    startDate: typeof settings.startDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(settings.startDate) ? settings.startDate : initialForm.startDate,
+    initialAmount: numberInRange(settings.initialAmount, initialForm.initialAmount, 1, 1_000_000_000),
+    investmentCurrency: typeof settings.investmentCurrency === "string" && currencies.includes(settings.investmentCurrency) ? settings.investmentCurrency : initialForm.investmentCurrency,
+    returnBasis: settings.returnBasis === "total_return" ? "total_return" : "price",
+    benchmarkTicker: typeof settings.benchmarkTicker === "string" ? settings.benchmarkTicker.slice(0, 16) : initialForm.benchmarkTicker,
+    momentumLookback: numberInRange(settings.momentumLookback, initialForm.momentumLookback, 20, 252),
+    shortMaWindow,
+    longMaWindow,
+    rebalanceFrequency: settings.rebalanceFrequency === "quarterly" ? "quarterly" : "monthly",
+    exitRule: settings.exitRule === "rebalance_only" ? "rebalance_only" : "short_ma",
+    transactionCostBps: numberInRange(settings.transactionCostBps, initialForm.transactionCostBps, 0, 500),
+  };
+}
 
 function asInput(form: StrategyForm) {
   return {
@@ -144,6 +181,16 @@ export default function StrategyWorkbench() {
     setSubmitted({ ...form, universeText: tickers.join(", "), benchmarkTicker: form.benchmarkTicker.trim().toUpperCase() });
   };
 
+  const loadStrategyExample = () => {
+    setForm(initialForm);
+    setSubmitted(null);
+  };
+
+  const applyStrategyNote = (settings: Record<string, unknown>) => {
+    setForm(readStrategySettings(settings));
+    setSubmitted(null);
+  };
+
   return (
     <main className="app-shell strategy-shell">
       <header className="strategy-topbar">
@@ -162,6 +209,7 @@ export default function StrategyWorkbench() {
           <p className="section-kicker">01 / 規則</p>
           <h2>先寫下規則，<br />再看它走過什麼。</h2>
           <p className="strategy-intro">預設以「趨、避、吉、凶」轉成月度輪動：60 日動能排序、股價站上 20／60 日均線才持有；你可調整再平衡與出場紀律。</p>
+          <WorkspaceOnboardingTour workspace="strategy" workspaceTitle="策略回測" steps={[...strategyTour]} onLoadExample={loadStrategyExample} />
           <ResearchFieldGuide title="先用範例學會讀策略" summary="預設範例不是推薦清單，而是一組用來理解「規則先於績效」的歷史研究假設。" items={[
             { label: "股票池", example: "AAPL, MSFT, NVDA, AMZN, META", why: "界定策略每次可比較的候選集合。", impact: "換股票池可能改變入選、換手與結果；現存池仍有存活者偏誤。", guardrail: "最多 5 檔，請以明確代號輸入。" },
             { label: "回測開始日與本金", example: "2018-01-02／10,000 USD", why: "定義資料觀察起點與資產規模。", impact: "日期改變可用資料與暖機期；本金只影響金額，不改變同一策略的比例報酬。" },
@@ -170,14 +218,15 @@ export default function StrategyWorkbench() {
             { label: "單次成本", example: "10 bps = 0.10%", why: "保留交易摩擦，避免把理想成交當成可實現績效。", impact: "提高成本會在每次交易扣減資產，因此常降低淨值。" },
           ]} />
           <form onSubmit={submit} className="scenario-form strategy-form">
-            <Button type="button" variant="outline" className="load-example" onClick={() => { setForm(initialForm); setSubmitted(null); }}>載入教學範例：5 檔股票池／60 日動能／20-60 日均線</Button>
-            <label><span>股票池（最多 5 檔）</span><input value={form.universeText} onChange={event => setForm({ ...form, universeText: event.target.value })} placeholder="例如 AAPL, MSFT, NVDA" required /><small>範例：AAPL, MSFT, NVDA。只接受你自行定義的現存代號，因此可能有存活者偏誤。</small></label>
-            <div className="form-grid"><label><span>回測開始日</span><input aria-label="回測開始日" type="date" value={form.startDate} onChange={event => setForm({ ...form, startDate: event.target.value })} required /><small>範例：2018-01-02；日期改變也會改變暖機期與可檢查資料。</small></label><label><span>初始本金</span><input aria-label="初始本金" type="number" min="1" value={form.initialAmount} onChange={event => setForm({ ...form, initialAmount: Number(event.target.value) })} required /><small>範例：10,000 USD；僅改變金額尺度。</small></label></div>
+            <Button type="button" variant="outline" className="load-example" onClick={loadStrategyExample}>載入教學範例：5 檔股票池／60 日動能／20-60 日均線</Button>
+            <label><FieldLabel title="股票池（最多 5 檔）" lesson={{ title: "股票池", example: "AAPL, MSFT, NVDA", why: "它界定每次規則可比較的候選集合。", impact: "換股票池會改變入選、換手與結果。", limit: "現存研究池可能有存活者偏誤，不是推薦清單。" }} /><input value={form.universeText} onChange={event => setForm({ ...form, universeText: event.target.value })} placeholder="例如 AAPL, MSFT, NVDA" required /><small>範例：AAPL, MSFT, NVDA。只接受你自行定義的現存代號，因此可能有存活者偏誤。</small></label>
+            <div className="form-grid"><label><FieldLabel title="回測開始日" lesson={{ title: "回測開始日", example: "2018-01-02", why: "決定資料範圍與規則暖機期。", impact: "日期不同會改變可用訊號與持有路徑。", limit: "未來日期沒有可驗證歷史資料。" }} /><input aria-label="回測開始日" type="date" value={form.startDate} onChange={event => setForm({ ...form, startDate: event.target.value })} required /><small>範例：2018-01-02；日期改變也會改變暖機期與可檢查資料。</small></label><label><FieldLabel title="初始本金" lesson={{ title: "初始本金", example: "10,000 USD", why: "設定回測中的資產規模。", impact: "只改變金額尺度，不會使同一規則的比例報酬較高。", limit: "不是部位大小或投資建議。" }} /><input aria-label="初始本金" type="number" min="1" value={form.initialAmount} onChange={event => setForm({ ...form, initialAmount: Number(event.target.value) })} required /><small>範例：10,000 USD；僅改變金額尺度。</small></label></div>
             <fieldset className="basis-fieldset"><legend>回測基準</legend><label className="radio-line"><input type="radio" checked={form.returnBasis === "price"} onChange={() => setForm({ ...form, returnBasis: "price" })} /><span><strong>價格報酬</strong><small>不將股利再投資。</small></span></label><label className="radio-line"><input type="radio" checked={form.returnBasis === "total_return"} onChange={() => setForm({ ...form, returnBasis: "total_return" })} /><span><strong>總報酬代理</strong><small>adjusted close 作為股利再投資代理。</small></span></label></fieldset>
             <details className="advanced-options"><summary>進階假設：這些數字會改變交易頻率與成本</summary><div className="form-grid"><label><span>動能天數</span><input aria-label="動能天數" type="number" min="20" max="252" value={form.momentumLookback} onChange={event => setForm({ ...form, momentumLookback: Number(event.target.value) })} /><small>範例：60。較短會更快反應，也可能增加訊號變動。</small></label><label><span>短均線</span><input aria-label="短均線" type="number" min="5" max="120" value={form.shortMaWindow} onChange={event => setForm({ ...form, shortMaWindow: Number(event.target.value) })} /><small>範例：20。快線用來判斷近期趨勢。</small></label></div><div className="form-grid"><label><span>長均線</span><input aria-label="長均線" type="number" min="20" max="252" value={form.longMaWindow} onChange={event => setForm({ ...form, longMaWindow: Number(event.target.value) })} /><small>範例：60。必須大於短均線，才可提供較慢的趨勢背景。</small></label><label><span>單次成本（bps）</span><input aria-label="單次成本" type="number" min="0" max="500" value={form.transactionCostBps} onChange={event => setForm({ ...form, transactionCostBps: Number(event.target.value) })} /><small>範例：10 bps = 0.10%。每次交易會扣減淨值。</small></label></div><div className="form-grid"><label><span>再平衡頻率</span><select aria-label="再平衡頻率" value={form.rebalanceFrequency} onChange={event => setForm({ ...form, rebalanceFrequency: event.target.value as StrategyForm["rebalanceFrequency"] })}><option value="monthly">每月</option><option value="quarterly">每季</option></select><small>每月檢查更頻繁；每季可能降低換手，但不代表較佳。</small></label><label><span>出場規則</span><select aria-label="出場規則" value={form.exitRule} onChange={event => setForm({ ...form, exitRule: event.target.value as StrategyForm["exitRule"] })}><option value="short_ma">跌破短均線轉現金</option><option value="rebalance_only">持有至下次再平衡</option></select><small>選擇會直接改變何時賣出與持有期間。</small></label></div><label><span>比較基準</span><input aria-label="比較基準" value={form.benchmarkTicker} onChange={event => setForm({ ...form, benchmarkTicker: event.target.value })} /><small>範例：^GSPC。它只供同期對照，並非適用性評估。</small></label></details>
             <InputGuardrail message={formIssue} />
             <Button type="submit" className="primary-action" disabled={preview.isFetching || !!formIssue}>{preview.isFetching ? <TimerReset className="spin" size={17} /> : "重播這組策略"}</Button>
           </form>
+          <ResearchNotebook workspace="strategy" settings={form} onApplySettings={applyStrategyNote} fields={[...strategyNoteFields]} />
         </aside>
 
         <section className="strategy-results" aria-live="polite">

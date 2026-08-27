@@ -12,6 +12,7 @@ import { AlertCircle, ArrowDownRight, ArrowUpRight, BarChart3, CalendarClock, Cl
 import { Button } from "@/components/ui/button";
 import { CandlestickPanel } from "@/components/CandlestickPanel";
 import { InputGuardrail, ResearchFieldGuide } from "@/components/ResearchFieldGuide";
+import { FieldLabel, ResearchNotebook, WorkspaceOnboardingTour } from "@/components/ResearchLearningTools";
 import { trpc } from "@/lib/trpc";
 import { Link } from "wouter";
 
@@ -38,6 +39,35 @@ const initialForm: FormState = {
   transactionCostBps: 0,
   allowFractionalShares: true,
 };
+
+const scenarioTour = [
+  { title: "先載入可閱讀的假設", description: "範例以 AAPL、2010-01-04 與 10,000 USD 示範如何把反事實問題寫成可重現條件。", hint: "教學範例不是推薦標的或適合投入的金額。" },
+  { title: "確認起點與金額", description: "代號決定資料路徑，日期決定觀察起點；本金只改變金額尺度，不會讓比例報酬變好。", hint: "系統會揭露非交易日的資料對齊方式，不會猜補價格。" },
+  { title: "選擇報酬口徑", description: "價格報酬與 adjusted close 代理的總報酬回答不同問題，請先選擇要檢查的口徑。", hint: "載入範例或筆記後，仍需要你明確點擊開始重播。" },
+] as const;
+
+const scenarioNoteFields = [
+  { key: "ticker", label: "股票代號" },
+  { key: "purchaseDate", label: "買入日期" },
+  { key: "initialAmount", label: "一次投入", format: (value: unknown) => typeof value === "number" ? value.toLocaleString("zh-TW") : "—" },
+  { key: "investmentCurrency", label: "投入幣別" },
+  { key: "returnBasis", label: "報酬基準", format: (value: unknown) => value === "total_return" ? "總報酬代理" : "價格報酬" },
+  { key: "transactionCostBps", label: "交易成本", format: (value: unknown) => typeof value === "number" ? `${value} bps` : "—" },
+] as const;
+
+function readScenarioSettings(settings: Record<string, unknown>): FormState {
+  const allowedCurrencies = ["USD", "HKD", "TWD", "EUR", "JPY"];
+  return {
+    ticker: typeof settings.ticker === "string" && settings.ticker.trim() ? settings.ticker.trim().toUpperCase() : initialForm.ticker,
+    purchaseDate: typeof settings.purchaseDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(settings.purchaseDate) ? settings.purchaseDate : initialForm.purchaseDate,
+    initialAmount: typeof settings.initialAmount === "number" && Number.isFinite(settings.initialAmount) && settings.initialAmount >= 1 ? settings.initialAmount : initialForm.initialAmount,
+    investmentCurrency: typeof settings.investmentCurrency === "string" && allowedCurrencies.includes(settings.investmentCurrency) ? settings.investmentCurrency : initialForm.investmentCurrency,
+    returnBasis: settings.returnBasis === "total_return" ? "total_return" : "price",
+    benchmarkTicker: typeof settings.benchmarkTicker === "string" ? settings.benchmarkTicker : initialForm.benchmarkTicker,
+    transactionCostBps: typeof settings.transactionCostBps === "number" && Number.isFinite(settings.transactionCostBps) && settings.transactionCostBps >= 0 && settings.transactionCostBps <= 10_000 ? settings.transactionCostBps : initialForm.transactionCostBps,
+    allowFractionalShares: typeof settings.allowFractionalShares === "boolean" ? settings.allowFractionalShares : initialForm.allowFractionalShares,
+  };
+}
 
 function formatCurrency(value: number, currency: string) {
   return new Intl.NumberFormat("zh-TW", { style: "currency", currency, maximumFractionDigits: 0 }).format(value);
@@ -193,6 +223,16 @@ export default function Home() {
     setSubmittedForm({ ...form, ticker: form.ticker.trim().toUpperCase(), benchmarkTicker: form.benchmarkTicker.trim().toUpperCase() });
   };
 
+  const loadScenarioExample = () => {
+    setForm(initialForm);
+    setSubmittedForm(null);
+  };
+
+  const applyScenarioNote = (settings: Record<string, unknown>) => {
+    setForm(readScenarioSettings(settings));
+    setSubmittedForm(null);
+  };
+
   const downloadShareCard = () => {
     if (!data) return;
     const blob = new Blob([buildShareCardSvg(data, submittedForm ?? form)], { type: "image/svg+xml;charset=utf-8" });
@@ -221,6 +261,7 @@ export default function Home() {
             <h2>設定一個可重現的假設</h2>
             <p>我們不會補造資料。遇到停牌、缺口、幣別不一致或無效日期，會直接說明原因。</p>
           </div>
+          <WorkspaceOnboardingTour workspace="scenario" workspaceTitle="單一情境" steps={[...scenarioTour]} onLoadExample={loadScenarioExample} />
           <ResearchFieldGuide title="第一次操作，先理解這四個數字" summary="先用下方預設範例走一遍。改動任一欄位，都是在改寫問題本身，而不是在替你預測未來。" items={[
             { label: "股票代號", example: "AAPL（美股）", why: "用來鎖定可驗證的單一歷史資料來源。", impact: "換代號會換掉整條價格、公司行動與幣別路徑。", guardrail: "請輸入交易所代號，不用公司名稱猜測。" },
             { label: "買入日期", example: "2010-01-04", why: "定義「如果當天買入」的起點。", impact: "日期不同，買入價、持有天數與後續最大回撤都會不同。", guardrail: "系統會以可取得的下一個交易日對齊。" },
@@ -228,19 +269,19 @@ export default function Home() {
             { label: "報酬基準", example: "價格報酬", why: "決定是否以 adjusted close 代理股利再投資。", impact: "切換後常會改變期末價值與報酬，兩種口徑不可混看。" },
           ]} />
           <form onSubmit={submit} className="scenario-form">
-            <Button type="button" variant="outline" className="load-example" onClick={() => { setForm(initialForm); setSubmittedForm(null); }}>載入教學範例：AAPL／2010-01-04／10,000 USD</Button>
+            <Button type="button" variant="outline" className="load-example" onClick={loadScenarioExample}>載入教學範例：AAPL／2010-01-04／10,000 USD</Button>
             <label>
-              <span>股票代號</span>
+              <FieldLabel title="股票代號" lesson={{ title: "股票代號", example: "AAPL、2330.TW、BTC-USD", why: "它鎖定唯一可追溯的公開日線資料。", impact: "改代號會替換資料路徑、幣別與公司行動。", limit: "公司名稱不足以建立可重現研究；期貨需另備合約規格。" }} />
               <input aria-label="股票代號" value={form.ticker} onChange={event => setForm({ ...form, ticker: event.target.value })} placeholder="例如 AAPL、2330.TW、BTC-USD" required />
               <small>美股／ETF：AAPL；臺股上市／上櫃：2330.TW／6488.TWO；加密：BTC-USD。期貨需先具備合約乘數、保證金與展期規格。</small>
             </label>
             <div className="form-grid">
               <label>
-                <span>買入日期</span>
+                <FieldLabel title="買入日期" lesson={{ title: "買入日期", example: "2010-01-04", why: "它定義反事實問題的觀察起點。", impact: "改日期會改變買入價、持有期與最大回撤。", limit: "非交易日只會依揭露規則對齊，不會猜補價格。" }} />
                 <input aria-label="買入日期" type="date" value={form.purchaseDate} onChange={event => setForm({ ...form, purchaseDate: event.target.value })} required />
               </label>
               <label>
-                <span>投入幣別</span>
+                <FieldLabel title="投入幣別" lesson={{ title: "投入幣別", example: "USD", why: "用於表達研究本金和結果金額。", impact: "與報價幣別不同時需有可驗證匯率。", limit: "選擇幣別不會改變標的的原始報價幣別。" }} />
                 <select aria-label="投入幣別" value={form.investmentCurrency} onChange={event => setForm({ ...form, investmentCurrency: event.target.value })}>
                   <option value="USD">USD</option>
                   <option value="HKD">HKD</option>
@@ -251,7 +292,7 @@ export default function Home() {
               </label>
             </div>
             <label>
-              <span>一次投入金額</span>
+              <FieldLabel title="一次投入金額" lesson={{ title: "一次投入金額", example: "10,000 USD", why: "決定情境中的可買股數與金額規模。", impact: "只會改變金額尺度，不會讓比例報酬變好。", limit: "這不是適合投入的金額建議。" }} />
               <input aria-label="初始投入金額" type="number" min="1" step="1" value={form.initialAmount} onChange={event => setForm({ ...form, initialAmount: Number(event.target.value) })} required />
             </label>
             <label>
@@ -266,13 +307,14 @@ export default function Home() {
             </fieldset>
             <details className="advanced-options">
               <summary>進階假設：成本、基準與零股會如何改變解讀？</summary>
-              <label><span>指定大盤基準</span><input value={form.benchmarkTicker} onChange={event => setForm({ ...form, benchmarkTicker: event.target.value })} placeholder="例如 ^GSPC" /><small>範例：^GSPC。它只供同期歷史比較，並不證明你的策略優於市場。</small></label>
-              <label><span>一次性交易成本（bps）</span><input type="number" min="0" max="10000" value={form.transactionCostBps} onChange={event => setForm({ ...form, transactionCostBps: Number(event.target.value) })} /><small>範例：10 bps = 0.10%。成本會先扣掉可買本金，因此可能降低期末價值。</small></label>
+              <label><FieldLabel title="指定大盤基準" lesson={{ title: "指定大盤基準", example: "^GSPC", why: "在相同歷史期間提供對照。", impact: "只改變比較欄位，不改變標的的模擬路徑。", limit: "同期對照不證明策略優於市場或適合使用者。" }} /><input value={form.benchmarkTicker} onChange={event => setForm({ ...form, benchmarkTicker: event.target.value })} placeholder="例如 ^GSPC" /><small>範例：^GSPC。它只供同期歷史比較，並不證明你的策略優於市場。</small></label>
+              <label><FieldLabel title="一次性交易成本（bps）" lesson={{ title: "一次性交易成本", example: "10 bps = 0.10%", why: "把交易摩擦寫入反事實假設。", impact: "成本會先減少可買本金，可能降低期末價值。", limit: "不是實際券商費率或未來成本預測。" }} /><input type="number" min="0" max="10000" value={form.transactionCostBps} onChange={event => setForm({ ...form, transactionCostBps: Number(event.target.value) })} /><small>範例：10 bps = 0.10%。成本會先扣掉可買本金，因此可能降低期末價值。</small></label>
               <label className="check-line"><input type="checkbox" checked={form.allowFractionalShares} onChange={event => setForm({ ...form, allowFractionalShares: event.target.checked })} /> 允許零股反事實假設 <small>開啟時本金可按比例買入；關閉時剩餘現金不會自動再投入。</small></label>
             </details>
             <InputGuardrail message={formIssue} />
             <Button type="submit" className="primary-action" disabled={preview.isFetching || !!formIssue}>{preview.isFetching ? <RefreshCcw className="spin" size={17} /> : "開始重播歷史路徑"}</Button>
           </form>
+          <ResearchNotebook workspace="scenario" settings={form} onApplySettings={applyScenarioNote} fields={[...scenarioNoteFields]} />
         </aside>
 
         <section className="results-panel" aria-live="polite">

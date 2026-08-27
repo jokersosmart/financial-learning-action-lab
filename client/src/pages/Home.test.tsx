@@ -16,6 +16,12 @@ vi.mock("@/lib/trpc", () => ({
   },
 }));
 
+vi.mock("@/components/ResearchLearningTools", () => ({
+  FieldLabel: ({ title }: { title: string }) => React.createElement("span", null, title),
+  WorkspaceOnboardingTour: () => React.createElement("div", { "data-testid": "onboarding-tour" }, "新手導覽"),
+  ResearchNotebook: () => React.createElement("div", { "data-testid": "research-notebook" }, "研究筆記"),
+}));
+
 import Home from "./Home";
 
 const previewData = {

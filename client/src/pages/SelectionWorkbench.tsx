@@ -6,6 +6,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { InputGuardrail, ResearchFieldGuide } from "@/components/ResearchFieldGuide";
+import { FieldLabel, ResearchNotebook, WorkspaceOnboardingTour } from "@/components/ResearchLearningTools";
 import { trpc } from "@/lib/trpc";
 import { belongsToMarket, DEFAULT_SELECTION_FILTERS, MARKET_CONFIGURATION, normalizeTickerList, type AiSelectionAssist, type SelectionCandidate, type SelectionFilters, type SelectionInstrument, type SelectionMarket } from "../../../shared/selection";
 import "./selection-comparison.css";
@@ -43,6 +44,38 @@ export const DEMO_WATERMARK_OPACITY_MIN = 8;
 export const DEMO_WATERMARK_OPACITY_MAX = 32;
 export const DEMO_WATERMARK_PREFERENCES_KEY = "historical-investment.demo-comparison.watermark-preferences.v1";
 export const DEMO_COMPARISON_SHARE_HASH_KEY = "demo-comparison";
+
+const selectionTour = [
+  { title: "先用合成示範辨認流程", description: "示範候選可讓你理解市場、商品、條件、候選與比較的關係；它不是市場資料。", hint: "示範資料不能帶入回測，也不構成推薦。" },
+  { title: "再定義正式研究邊界", description: "市場決定代號格式；股票期貨與期貨仍需完整合約資料，不能以股票日線替代。", hint: "正式篩選只使用你明確輸入的研究池。" },
+  { title: "讀懂篩選門檻的作用", description: "60 日動能、均線與平均量是可重複的觀察條件；調高門檻通常減少候選。", hint: "載入筆記只帶回設定，會停在審閱狀態，直到你手動開始正式研究。" },
+] as const;
+
+const selectionNoteFields = [
+  { key: "market", label: "市場", format: (value: unknown) => value === "tw" ? "臺股" : value === "hk" ? "港股" : "美股" },
+  { key: "instrument", label: "商品類別", format: (value: unknown) => value === "stock_futures" ? "股票期貨" : value === "futures" ? "單純期貨" : "單純股票" },
+  { key: "mode", label: "選股方式", format: (value: unknown) => value === "self" ? "自選＋AI 協助" : "規則式候選" },
+  { key: "poolText", label: "研究池" }, { key: "selfText", label: "自選輸入" },
+  { key: "filters", label: "篩選條件", format: () => "已保存動能、均線、平均量與候選數" },
+] as const;
+
+function readSelectionSettings(settings: Record<string, unknown>) {
+  const filterInput = settings.filters && typeof settings.filters === "object" && !Array.isArray(settings.filters) ? settings.filters as Partial<SelectionFilters> : {};
+  const filters: SelectionFilters = {
+    minMomentumPct: typeof filterInput.minMomentumPct === "number" && Number.isFinite(filterInput.minMomentumPct) ? Math.min(5, Math.max(-1, filterInput.minMomentumPct)) : DEFAULT_SELECTION_FILTERS.minMomentumPct,
+    requireAboveLongMa: typeof filterInput.requireAboveLongMa === "boolean" ? filterInput.requireAboveLongMa : DEFAULT_SELECTION_FILTERS.requireAboveLongMa,
+    minAverageVolume: typeof filterInput.minAverageVolume === "number" && Number.isFinite(filterInput.minAverageVolume) ? Math.min(1_000_000_000_000, Math.max(0, filterInput.minAverageVolume)) : DEFAULT_SELECTION_FILTERS.minAverageVolume,
+    maxCandidates: typeof filterInput.maxCandidates === "number" && Number.isFinite(filterInput.maxCandidates) ? Math.min(10, Math.max(1, Math.round(filterInput.maxCandidates))) : DEFAULT_SELECTION_FILTERS.maxCandidates,
+  };
+  return {
+    market: isSelectionMarket(settings.market) ? settings.market : "us" as SelectionMarket,
+    instrument: settings.instrument === "stock_futures" || settings.instrument === "futures" ? settings.instrument as SelectionInstrument : "stock" as SelectionInstrument,
+    mode: settings.mode === "self" ? "self" as SelectionMode : "screen" as SelectionMode,
+    selfText: typeof settings.selfText === "string" ? settings.selfText.slice(0, 800) : "",
+    poolText: typeof settings.poolText === "string" ? settings.poolText.slice(0, 800) : "",
+    filters,
+  };
+}
 
 function loadDemoWatermarkPreferences() {
   const defaults = { opacity: 13, position: "center" as DemoWatermarkPosition };
@@ -560,6 +593,22 @@ export default function SelectionWorkbench() {
     setIsResearchConfirmOpen(false);
     setIsDemo(true);
   };
+  const applySelectionNote = (settings: Record<string, unknown>) => {
+    const restored = readSelectionSettings(settings);
+    setMarket(restored.market);
+    setInstrument(restored.instrument);
+    setMode(restored.mode);
+    setSelfText(restored.selfText);
+    setPoolText(restored.poolText);
+    setFilters(restored.filters);
+    setSelectedTickers([]);
+    setComparedTickers([]);
+    setClearedComparison(null);
+    setComparisonShareLink(null);
+    setAssistantResult(null);
+    setTransition("idle");
+    setIsDemo(false);
+  };
   const finishResearchTransition = () => {
     setIsDemo(false);
     setPoolText("");
@@ -611,21 +660,23 @@ export default function SelectionWorkbench() {
     <section className="selection-layout">
       <section className="selection-card" aria-labelledby="selection-heading">
         <div className="selection-heading"><p className="section-kicker">01 / 市場與商品</p><h2 id="selection-heading">先限制研究邊界。</h2><p>每個選項都會決定代號格式、報價幣別、資料可得性及是否能進入目前的日線回測。</p></div>
+        <WorkspaceOnboardingTour workspace="selection" workspaceTitle="選股入口" steps={[...selectionTour]} onLoadExample={loadDemo} />
         <ResearchFieldGuide title="新手先走這三步，不必先懂所有術語" summary="頁面預設開啟合成互動示範。先操作它理解條件，再決定是否切入需要自行輸入研究池的正式歷史研究。" items={[
           { label: "選市場", example: "美股／USD／AAPL 格式", why: "市場決定代號格式與資料幣別。", impact: "換市場後，舊市場代號不會被送入下游，避免格式混用。", guardrail: "臺股需 .TW 或 .TWO；港股需四位數 .HK。" },
           { label: "選商品類別", example: "單純股票", why: "先確認目前有沒有足夠資料做金額型模擬。", impact: "股票可進日線研究；期貨與股票期貨會安全停止。", guardrail: "沒有合約規格時，系統不會把股票資料套成衍生商品。" },
           { label: "選股方式", example: "預設規則式示範", why: "分開「自己指定標的」與「在研究池套規則」。", impact: "AI 僅整理明示代號；規則候選只從你提供的研究池產生。" },
           { label: "篩選數字", example: "60 日動能 0%／均線開啟／平均量 0", why: "將觀察條件變成可重複的門檻。", impact: "提高門檻通常會減少候選；結果不是推薦，也不等於未來表現。" },
         ]} />
-        <div className="selection-step"><span>市場</span><div className="choice-grid three">{(Object.keys(MARKET_CONFIGURATION) as SelectionMarket[]).map(value => <button type="button" key={value} className={market === value ? "choice-card active" : "choice-card"} onClick={() => { setMarket(value); setSelectedTickers(isDemo ? [DEMO_CANDIDATES[value][0]!.ticker] : []); setComparedTickers([]); setClearedComparison(null); }}><strong>{MARKET_CONFIGURATION[value].label}</strong><small>{MARKET_CONFIGURATION[value].currency} · {MARKET_CONFIGURATION[value].format}</small></button>)}</div></div>
-        <div className="selection-step"><span>商品類別</span><div className="choice-grid">{instrumentOptions.map(option => <button type="button" key={option.value} className={instrument === option.value ? "choice-card active" : "choice-card"} onClick={() => { setInstrument(option.value); setSelectedTickers([]); }}><strong>{option.label}</strong><small>{option.note}</small></button>)}</div></div>
+        <div className="selection-step"><FieldLabel title="市場" lesson={{ title: "市場", example: "美股／USD／AAPL", why: "市場決定可接受的代號格式與報價幣別。", impact: "切換市場會清除跨市場候選與比較。", limit: "市場不是標的推薦；各市場資料可得性不同。" }} /><div className="choice-grid three">{(Object.keys(MARKET_CONFIGURATION) as SelectionMarket[]).map(value => <button type="button" key={value} className={market === value ? "choice-card active" : "choice-card"} onClick={() => { setMarket(value); setSelectedTickers(isDemo ? [DEMO_CANDIDATES[value][0]!.ticker] : []); setComparedTickers([]); setClearedComparison(null); }}><strong>{MARKET_CONFIGURATION[value].label}</strong><small>{MARKET_CONFIGURATION[value].currency} · {MARKET_CONFIGURATION[value].format}</small></button>)}</div></div>
+        <div className="selection-step"><FieldLabel title="商品類別" lesson={{ title: "商品類別", example: "單純股票", why: "先確認資料足以支援金額型研究。", impact: "股票可用日線篩選；衍生商品會安全停止。", limit: "期貨與股票期貨需要乘數、保證金、到期與展期資料。" }} /><div className="choice-grid">{instrumentOptions.map(option => <button type="button" key={option.value} className={instrument === option.value ? "choice-card active" : "choice-card"} onClick={() => { setInstrument(option.value); setSelectedTickers([]); }}><strong>{option.label}</strong><small>{option.note}</small></button>)}</div></div>
         {instrument !== "stock" && <div className="selection-guardrail"><ShieldAlert size={18} /><p><strong>目前先停止金額型篩選與回測。</strong>期貨與股票期貨需有可驗證的乘數、保證金、到期、展期、交易時段與合約流動性資料；系統不會把股票日線套用到衍生商品。</p></div>}
       </section>
 
       <section className="selection-card" aria-label="選股方式">
         <div className="selection-heading"><p className="section-kicker">02 / 選股方式</p><h2>自己指定，或先定義篩選。</h2></div>
         <div className="mode-toggle"><button type="button" className={mode === "self" ? "active" : ""} onClick={() => { setMode("self"); setIsDemo(false); setSelectedTickers([]); setComparedTickers([]); setClearedComparison(null); setTransition("idle"); }}><Bot size={15} />自選＋AI 協助</button><button type="button" className={mode === "screen" ? "active" : ""} onClick={() => { setMode("screen"); setIsDemo(false); setSelectedTickers([]); setComparedTickers([]); setClearedComparison(null); setTransition("idle"); }}><Filter size={15} />規則式候選</button></div>
-        {mode === "self" ? <div className="selection-mode-panel"><label className="selection-label"><span>代號或描述</span><textarea value={selfText} onChange={event => setSelfText(event.target.value)} placeholder={`輸入明確代號，例如 ${config.format}；也可描述你的研究條件，AI 只會轉譯已明示代號與條件。`} /><small>範例：AAPL, MSFT，僅研究 60 日動能為正的標的。AI 不會由公司名稱、熱門程度或文字暗示猜測／推薦代號。</small></label><Button type="button" variant="outline" onClick={applyAssistant} disabled={!selfText.trim() || assistant.isPending}>{assistant.isPending ? "正在整理條件…" : <><Sparkles size={15} />以 AI 整理輸入</>}</Button>{assistantResult && <div className="assistant-result"><strong>AI 轉譯結果</strong><p>{assistantResult.clarification}</p><span>明確代號：{assistantResult.explicitTickers.join("、") || "未擷取"}</span>{assistantResult.unresolvedTerms.length > 0 && <small>仍待確認：{assistantResult.unresolvedTerms.join("、")}</small>}</div>}{assistant.error && <p className="selection-error">AI 目前無法整理輸入；你仍可直接以代號進行研究。</p>}</div> : <div className={`selection-mode-panel ${transitionClass}`}>{showingDemo ? <div className="demo-panel"><strong>可互動示範已載入</strong><p>預設：美股／單純股票／動能至少 0%。切換市場、調整條件與勾選候選，即可預覽篩選行為；示範代號不會查詢市場資料，也不能帶入正式回測。</p><div className="demo-panel-actions"><Button type="button" variant="outline" onClick={beginResearch} disabled={transition === "leaving"}>{transition === "leaving" ? "正在切換正式研究…" : "開始正式研究"}</Button><Button type="button" variant="ghost" className="demo-reset" onClick={loadDemo} disabled={transition === "leaving"}><RotateCcw size={14} />重設為預設值</Button><Button type="button" variant="ghost" className="demo-export" onClick={exportDemoCsv} disabled={transition === "leaving"}>匯出資料 CSV</Button></div></div> : <label className="selection-label"><span>研究池代號（最多 10 檔）</span><textarea value={poolText} onChange={event => { setPoolText(event.target.value); setSelectedTickers([]); }} placeholder={`請自行輸入同一市場的研究池，例如 ${config.format}`} /><small>範例：AAPL, MSFT, NVDA。候選只會由此研究池篩出；沒有 point-in-time 成分股或下市標的資料，不能稱為全市場選股。</small></label>}<div className="filter-grid"><label><span>最小 60 日動能（%）</span><input type="number" min="-100" max="500" value={pctInput(filters.minMomentumPct)} onChange={event => { const value = Number(event.target.value); setFilters({ ...filters, minMomentumPct: Number.isFinite(value) ? value / 100 : 0 }); }} /><small>範例：0。提高門檻會縮小候選範圍。</small></label><label><span>最小 20 日平均量</span><input type="number" min="0" max="1000000000000" value={filters.minAverageVolume} onChange={event => { const value = Number(event.target.value); setFilters({ ...filters, minAverageVolume: Number.isFinite(value) ? Math.max(0, value) : 0 }); }} /><small>範例：0。提高可排除較低流動性候選。</small></label><label className="check-line"><input type="checkbox" checked={filters.requireAboveLongMa} onChange={event => setFilters({ ...filters, requireAboveLongMa: event.target.checked })} /> 收盤價高於 60 日均線 <small>開啟時只保留符合此趨勢條件的候選。</small></label><label><span>最多候選數</span><input type="number" min="1" max="10" value={filters.maxCandidates} onChange={event => { const value = Number(event.target.value); setFilters({ ...filters, maxCandidates: Number.isFinite(value) ? Math.min(10, Math.max(1, value)) : 1 }); }} /><small>範例：5。只限制顯示數，不代表排名推薦。</small></label></div>{!showingDemo && <InputGuardrail message={formalSelectionIssue} />}</div>}
+        {mode === "self" ? <div className="selection-mode-panel"><label className="selection-label"><FieldLabel title="代號或描述" lesson={{ title: "代號或描述", example: "AAPL, MSFT；60 日動能為正", why: "用明確代號限定自選研究範圍。", impact: "AI 只整理已明示代號與條件，不會自行推薦。", limit: "公司名稱或熱門程度不足以推測代號。" }} /><textarea value={selfText} onChange={event => setSelfText(event.target.value)} placeholder={`輸入明確代號，例如 ${config.format}；也可描述你的研究條件，AI 只會轉譯已明示代號與條件。`} /><small>範例：AAPL, MSFT，僅研究 60 日動能為正的標的。AI 不會由公司名稱、熱門程度或文字暗示猜測／推薦代號。</small></label><Button type="button" variant="outline" onClick={applyAssistant} disabled={!selfText.trim() || assistant.isPending}>{assistant.isPending ? "正在整理條件…" : <><Sparkles size={15} />以 AI 整理輸入</>}</Button>{assistantResult && <div className="assistant-result"><strong>AI 轉譯結果</strong><p>{assistantResult.clarification}</p><span>明確代號：{assistantResult.explicitTickers.join("、") || "未擷取"}</span>{assistantResult.unresolvedTerms.length > 0 && <small>仍待確認：{assistantResult.unresolvedTerms.join("、")}</small>}</div>}{assistant.error && <p className="selection-error">AI 目前無法整理輸入；你仍可直接以代號進行研究。</p>}</div> : <div className={`selection-mode-panel ${transitionClass}`}>{showingDemo ? <div className="demo-panel"><strong>可互動示範已載入</strong><p>預設：美股／單純股票／動能至少 0%。切換市場、調整條件與勾選候選，即可預覽篩選行為；示範代號不會查詢市場資料，也不能帶入正式回測。</p><div className="demo-panel-actions"><Button type="button" variant="outline" onClick={beginResearch} disabled={transition === "leaving"}>{transition === "leaving" ? "正在切換正式研究…" : "開始正式研究"}</Button><Button type="button" variant="ghost" className="demo-reset" onClick={loadDemo} disabled={transition === "leaving"}><RotateCcw size={14} />重設為預設值</Button><Button type="button" variant="ghost" className="demo-export" onClick={exportDemoCsv} disabled={transition === "leaving"}>匯出資料 CSV</Button></div></div> : <label className="selection-label"><FieldLabel title="研究池代號（最多 10 檔）" lesson={{ title: "研究池代號", example: "AAPL, MSFT, NVDA", why: "它界定規則可以檢查的候選集合。", impact: "調整研究池會改變可比較候選與篩選結果。", limit: "沒有 point-in-time 成分股與下市資料，不能稱為全市場選股。" }} /><textarea value={poolText} onChange={event => { setPoolText(event.target.value); setSelectedTickers([]); }} placeholder={`請自行輸入同一市場的研究池，例如 ${config.format}`} /><small>範例：AAPL, MSFT, NVDA。候選只會由此研究池篩出；沒有 point-in-time 成分股或下市標的資料，不能稱為全市場選股。</small></label>}<div className="filter-grid"><label><FieldLabel title="最小 60 日動能（%）" lesson={{ title: "最小 60 日動能", example: "0%", why: "設定近期變化的最低觀察門檻。", impact: "提高通常會減少候選，並非品質或未來表現保證。", limit: "日線動能是歷史觀察值，不是預測。" }} /><input type="number" min="-100" max="500" value={pctInput(filters.minMomentumPct)} onChange={event => { const value = Number(event.target.value); setFilters({ ...filters, minMomentumPct: Number.isFinite(value) ? value / 100 : 0 }); }} /><small>範例：0。提高門檻會縮小候選範圍。</small></label><label><FieldLabel title="最小 20 日平均量" lesson={{ title: "最小 20 日平均量", example: "0", why: "用可見成交量門檻排除較低流動性的候選。", impact: "提高會減少候選，不保證可成交或降低風險。", limit: "平均量不等同期貨或股票期貨的流動性。" }} /><input type="number" min="0" max="1000000000000" value={filters.minAverageVolume} onChange={event => { const value = Number(event.target.value); setFilters({ ...filters, minAverageVolume: Number.isFinite(value) ? Math.max(0, value) : 0 }); }} /><small>範例：0。提高可排除較低流動性候選。</small></label><label className="check-line"><input type="checkbox" checked={filters.requireAboveLongMa} onChange={event => setFilters({ ...filters, requireAboveLongMa: event.target.checked })} /> 收盤價高於 60 日均線 <small>開啟時只保留符合此趨勢條件的候選。</small></label><label><FieldLabel title="最多候選數" lesson={{ title: "最多候選數", example: "5", why: "保留能逐檔閱讀的候選數。", impact: "只限制顯示數量，不改變資料或製造推薦排名。", limit: "策略回測最多可帶入五檔。" }} /><input type="number" min="1" max="10" value={filters.maxCandidates} onChange={event => { const value = Number(event.target.value); setFilters({ ...filters, maxCandidates: Number.isFinite(value) ? Math.min(10, Math.max(1, value)) : 1 }); }} /><small>範例：5。只限制顯示數，不代表排名推薦。</small></label></div>{!showingDemo && <InputGuardrail message={formalSelectionIssue} />}</div>}
+        <ResearchNotebook workspace="selection" settings={{ market, instrument, mode, selfText, poolText, filters }} onApplySettings={applySelectionNote} fields={[...selectionNoteFields]} />
       </section>
 
       <section className={`selection-card selection-results ${transitionClass}`} aria-live="polite">
